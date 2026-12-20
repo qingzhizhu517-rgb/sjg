@@ -1,5 +1,6 @@
 package com.sjg.service;
 
+import com.sjg.exception.ContentNotFoundException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -8,16 +9,11 @@ import com.sjg.entity.Poem;
 import com.sjg.entity.ScenicSpot;
 import com.sjg.mapper.ScenicSpotMapper;
 import com.sjg.mapper.PoemMapper;
-import org.apache.poi.ss.usermodel.*;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.IOException;
-import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -70,17 +66,28 @@ public class SpotService {
     }
 
     public ScenicSpot getById(Long id) { return spotMapper.selectById(id); }
+    @Transactional
     public void create(ScenicSpot spot) {
-        spotMapper.insert(spot);
+        ContentWrite.validateId(null, spot.getId());
+        ContentWrite.validateTitle(null, spot.getName());
+        spot.setCreatedAt(null);
+        spot.setUpdatedAt(null);
+        ContentWrite.requireOne(spotMapper.insert(spot));
         if (governanceCleanup != null) governanceCleanup.ensureNeedsReview("scenic_spot", spot.getId());
     }
+
+    @Transactional
     public void update(Long id, ScenicSpot spot) {
         if (id == null || id <= 0 || spotMapper.selectById(id) == null) {
-            throw new IllegalArgumentException("景点不存在");
+            throw new ContentNotFoundException("景点不存在");
         }
         if (spot == null) throw new IllegalArgumentException("景点不能为空");
+        ContentWrite.validateId(id, spot.getId());
+        ContentWrite.validateTitle(id, spot.getName());
         spot.setId(id);
-        spotMapper.updateById(spot);
+        spot.setCreatedAt(null);
+        spot.setUpdatedAt(null);
+        ContentWrite.requireOne(spotMapper.updateById(spot));
         if (governanceCleanup != null) governanceCleanup.resetReviewForEdit("scenic_spot", id);
     }
 
@@ -110,6 +117,7 @@ public class SpotService {
      */
     @Transactional
     public void delete(Long id) {
+        if (ContentWrite.lockById(spotMapper, id) == null) throw new ContentNotFoundException("景点不存在");
         // 1. 将引用该景点的诗词的 spot_id 置空
         UpdateWrapper<Poem> clearSpot = new UpdateWrapper<Poem>()
             .eq("spot_id", id)
@@ -117,43 +125,22 @@ public class SpotService {
         poemMapper.update(null, clearSpot);
         if (governanceCleanup != null) governanceCleanup.deleteEntityReferences("scenic_spot", id);
         // 3. 删除景点本身
-        spotMapper.deleteById(id);
+        ContentWrite.requireOne(spotMapper.deleteById(id));
     }
 
     @Transactional
-    public int importFromExcel(MultipartFile file) throws IOException {
-        List<ScenicSpot> spots = new ArrayList<>();
-        DataFormatter formatter = new DataFormatter();
-        try (Workbook workbook = new XSSFWorkbook(file.getInputStream())) {
-            Sheet sheet = workbook.getSheetAt(0);
-            for (int i = 1; i <= sheet.getLastRowNum(); i++) {
-                Row row = sheet.getRow(i);
-                if (row == null) continue;
-                String name = formatter.formatCellValue(row.getCell(0)).trim();
-                if (!StringUtils.hasText(name)) continue;
-                ScenicSpot spot = new ScenicSpot();
-                spot.setName(name);
-                spot.setRegion(formatter.formatCellValue(row.getCell(1)).trim());
-                spot.setAddress(formatter.formatCellValue(row.getCell(2)).trim());
-                spot.setLongitude(getCellBigDecimal(row.getCell(3)));
-                spot.setLatitude(getCellBigDecimal(row.getCell(4)));
-                spot.setDescription(formatter.formatCellValue(row.getCell(5)).trim());
-                spots.add(spot);
-            }
-        }
-        for (ScenicSpot spot : spots) {
-            spotMapper.insert(spot);
-            if (governanceCleanup != null) governanceCleanup.ensureNeedsReview("scenic_spot", spot.getId());
-        }
-        return spots.size();
-    }
-
-    private BigDecimal getCellBigDecimal(Cell cell) {
-        if (cell == null) return null;
-        try {
-            if (cell.getCellType() == CellType.NUMERIC) return BigDecimal.valueOf(cell.getNumericCellValue());
-            String val = new DataFormatter().formatCellValue(cell).trim();
-            return StringUtils.hasText(val) ? new BigDecimal(val) : null;
-        } catch (Exception e) { return null; }
+    public int importFromExcel(MultipartFile file) {
+        var records = SpreadsheetRow.read(file, row -> {
+            ScenicSpot entry = new ScenicSpot();
+            entry.setName(row.text(0));
+            entry.setRegion(row.text(1));
+            entry.setAddress(row.text(2));
+            entry.setLongitude(row.decimal(3));
+            entry.setLatitude(row.decimal(4));
+            entry.setDescription(row.text(5));
+            return entry;
+        });
+        records.forEach(this::create);
+        return records.size();
     }
 }

@@ -1,7 +1,7 @@
 package com.sjg.controller.admin;
 
 import com.sjg.dto.Result;
-import com.sjg.entity.CulturalItem;
+import com.sjg.exception.ContentConflictException;
 import com.sjg.service.CulturalItemService;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -12,17 +12,13 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 class CulturalControllerTest {
 
     @Test
     void legacyPublishReturnsConflictWhenGovernanceReviewIsNotPublished() {
         CulturalItemService service = mock(CulturalItemService.class);
-        CulturalItem item = new CulturalItem();
-        item.setId(7L);
-        when(service.getById(7L)).thenReturn(item);
-        doThrow(new IllegalStateException("请先在内容治理工作台完成发布审核"))
+        doThrow(new ContentConflictException("请先在内容治理工作台完成发布审核"))
                 .when(service).updateStatus(7L, CulturalItemService.STATUS_PUBLISHED);
 
         CulturalController controller = new CulturalController(service);

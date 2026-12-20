@@ -1,5 +1,7 @@
 package com.sjg.service;
 
+import com.sjg.exception.ContentConflictException;
+import com.sjg.exception.ContentNotFoundException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import tools.jackson.databind.JsonNode;
@@ -218,6 +220,8 @@ public class LearningTaskService {
     @Transactional
     public LearningTask create(LearningTask task) {
         normalizeForWrite(task);
+        if (!StringUtils.hasText(task.getTaskCode())) task.setTaskCode("task-" + UUID.randomUUID().toString().substring(0, 8));
+        task.setTaskCode(task.getTaskCode().trim().toLowerCase(java.util.Locale.ROOT));
         // Creation never publishes a task; publication must go through updateStatus validation.
         task.setStatus(LearningTask.DRAFT);
         task.setId(null);
@@ -229,9 +233,18 @@ public class LearningTaskService {
 
     @Transactional
     public LearningTask update(Long id, LearningTask incoming) {
-        LearningTask current = getById(id);
+        LearningTask current = ContentWrite.lockById(taskMapper, id);
         if (current == null) throw new IllegalArgumentException("学习任务不存在");
+        if (incoming == null) throw new IllegalArgumentException("学习任务不能为空");
+        ContentWrite.validateId(id, incoming.getId());
+        if (StringUtils.hasText(incoming.getTaskCode())
+                && !current.getTaskCode().equals(incoming.getTaskCode().trim())) {
+            throw new ContentConflictException("分享 ID 不可修改，如需新链接请复制为草稿");
+        }
+        if (!StringUtils.hasText(incoming.getExportTemplate())) incoming.setExportTemplate(current.getExportTemplate());
+        incoming.setTaskCode(current.getTaskCode());
         normalizeForWrite(incoming);
+        incoming.setCreatedBy(current.getCreatedBy());
         incoming.setId(id);
         // Ordinary edits cannot retain publication. A published task must be revalidated and
         // explicitly published through updateStatus after its content changes.
@@ -240,7 +253,7 @@ public class LearningTaskService {
                 : current.getStatus());
         incoming.setCreatedAt(current.getCreatedAt());
         incoming.setUpdatedAt(LocalDateTime.now());
-        taskMapper.updateById(incoming);
+        ContentWrite.requireOne(taskMapper.updateById(incoming));
         return incoming;
     }
 
@@ -275,7 +288,7 @@ public class LearningTaskService {
 
     @Transactional
     public LearningTask updateStatus(Long id, String status) {
-        LearningTask task = getById(id);
+        LearningTask task = ContentWrite.lockById(taskMapper, id);
         if (task == null) throw new IllegalArgumentException("学习任务不存在");
         if (!StringUtils.hasText(status)
                 || !Set.of(LearningTask.DRAFT, LearningTask.PUBLISHED, LearningTask.ARCHIVED).contains(status.trim())) {
@@ -285,15 +298,23 @@ public class LearningTaskService {
         if (LearningTask.PUBLISHED.equals(status)) validateForPublish(task);
         task.setStatus(status);
         task.setUpdatedAt(LocalDateTime.now());
-        taskMapper.updateById(task);
+        ContentWrite.requireOne(taskMapper.updateById(task));
         return task;
     }
 
     @Transactional
     public void delete(Long id) {
-        if (getById(id) == null) throw new IllegalArgumentException("学习任务不存在");
-        submissionMapper.delete(new LambdaQueryWrapper<LearningSubmission>().eq(LearningSubmission::getTaskId, id));
-        taskMapper.deleteById(id);
+        // V29 的外键会级联删除成果。先锁定父记录，防止检查和删除之间插入新的提交。
+        LearningTask task = ContentWrite.lockById(taskMapper, id);
+        if (task == null) throw new ContentNotFoundException("学习任务不存在");
+        if (LearningTask.PUBLISHED.equals(task.getStatus())) {
+            throw new ContentConflictException("请先下架学习任务，再确认是否删除");
+        }
+        if (submissionMapper.exists(new LambdaQueryWrapper<LearningSubmission>()
+                .eq(LearningSubmission::getTaskId, id))) {
+            throw new ContentConflictException("任务已有学习记录，不能删除。请保留下架状态以保存学生成果");
+        }
+        ContentWrite.requireOne(taskMapper.deleteById(id));
     }
 
     @Transactional
@@ -589,8 +610,6 @@ public class LearningTaskService {
 
     private void normalizeForWrite(LearningTask task) {
         if (task == null) throw new IllegalArgumentException("学习任务不能为空");
-        if (!StringUtils.hasText(task.getTaskCode())) task.setTaskCode("task-" + UUID.randomUUID().toString().substring(0, 8));
-        task.setTaskCode(task.getTaskCode().trim().toLowerCase());
         if (!StringUtils.hasText(task.getTitle())) throw new IllegalArgumentException("title 不能为空");
         if (!StringUtils.hasText(task.getContentJson())) throw new IllegalArgumentException("contentJson 不能为空");
         if (!StringUtils.hasText(task.getStatus())) task.setStatus(LearningTask.DRAFT);

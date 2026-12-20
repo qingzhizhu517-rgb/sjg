@@ -4,6 +4,7 @@ import com.sjg.dto.CulturalItemRequest;
 import com.sjg.dto.PageResult;
 import com.sjg.dto.Result;
 import com.sjg.entity.CulturalItem;
+import com.sjg.exception.ContentConflictException;
 import com.sjg.service.CulturalItemService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -62,16 +63,13 @@ public class CulturalController {
         return ResponseEntity.ok(Result.success(Map.of("message", "创建成功")));
     }
 
-    @Operation(summary = "更新文化条目")
+    @Operation(summary = "更新文化条目", description = "类别不可变。未提交、为空或空白的扩展字段保留原值。保存后重新审核。")
     @PutMapping("/{id}")
     public ResponseEntity<Result<Map<String, String>>> update(
             @Parameter(description = "条目ID", example = "1", required = true) @PathVariable Long id,
             @RequestBody CulturalItemRequest request) {
         if (request == null || request.getItem() == null) {
             return ResponseEntity.badRequest().body(Result.error(400, "item 不能为空"));
-        }
-        if (culturalItemService.getById(id) == null) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Result.error(404, "条目不存在"));
         }
         culturalItemService.update(id, request);
         return ResponseEntity.ok(Result.success(Map.of("message", "更新成功")));
@@ -95,13 +93,10 @@ public class CulturalController {
                 && !CulturalItemService.STATUS_PUBLISHED.equals(status)) {
             return ResponseEntity.badRequest().body(Result.error(400, "status 仅支持 draft/published"));
         }
-        if (culturalItemService.getById(id) == null) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Result.error(404, "条目不存在"));
-        }
         try {
             culturalItemService.updateStatus(id, status);
             return ResponseEntity.ok(Result.success(Map.of("message", "状态已更新")));
-        } catch (IllegalStateException e) {
+        } catch (ContentConflictException e) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Result.error(409, e.getMessage()));
         }
     }

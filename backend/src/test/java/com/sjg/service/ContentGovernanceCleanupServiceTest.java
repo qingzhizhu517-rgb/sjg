@@ -69,6 +69,7 @@ class ContentGovernanceCleanupServiceTest {
         ContentGovernanceCleanupService service =
                 new ContentGovernanceCleanupService(reviewMapper, sourceLinkMapper);
 
+        org.mockito.Mockito.when(reviewMapper.insert(any(ContentReview.class))).thenReturn(1);
         org.mockito.Mockito.when(reviewMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
         service.ensureNeedsReview("poem", 7L);
         verify(reviewMapper).insert(org.mockito.ArgumentMatchers.argThat((com.sjg.entity.ContentReview review) ->
@@ -94,6 +95,7 @@ class ContentGovernanceCleanupServiceTest {
         existing.setReviewerId(9L);
         org.mockito.Mockito.when(reviewMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
 
+        org.mockito.Mockito.when(reviewMapper.updateById(existing)).thenReturn(1);
         service.resetReviewForEdit("poem", 7L);
 
         org.mockito.ArgumentCaptor<ContentReview> captor =

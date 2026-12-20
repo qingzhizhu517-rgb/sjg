@@ -25,3 +25,46 @@ CREATE TABLE cultural_item (id BIGINT PRIMARY KEY AUTO_INCREMENT, category VARCH
  status VARCHAR(20), source VARCHAR(20), created_at DATETIME, updated_at DATETIME);
 CREATE TABLE event (id BIGINT PRIMARY KEY AUTO_INCREMENT, title VARCHAR(200), description TEXT,
  dynasty_id BIGINT, year INT, significance TEXT, image_url TEXT, created_at DATETIME, updated_at DATETIME);
+CREATE TABLE festival_detail (
+    item_id BIGINT PRIMARY KEY,
+    festival_date VARCHAR(100),
+    origin TEXT,
+    customs TEXT,
+    food TEXT,
+    FOREIGN KEY (item_id) REFERENCES cultural_item(id) ON DELETE CASCADE
+);
+CREATE TABLE craft_detail (
+    item_id BIGINT PRIMARY KEY,
+    craft_category VARCHAR(50),
+    materials TEXT,
+    tools TEXT,
+    process TEXT,
+    inheritors TEXT,
+    representative_works TEXT,
+    difficulty_level INT DEFAULT 1,
+    learning_resources TEXT,
+    FOREIGN KEY (item_id) REFERENCES cultural_item(id) ON DELETE CASCADE
+);
+CREATE TABLE literature_detail (
+    item_id BIGINT PRIMARY KEY,
+    genre VARCHAR(50),
+    origin_region VARCHAR(100),
+    main_characters TEXT,
+    plot_summary TEXT,
+    cultural_significance TEXT,
+    related_scenic_spots JSON,
+    collection_source VARCHAR(200),
+    FOREIGN KEY (item_id) REFERENCES cultural_item(id) ON DELETE CASCADE
+);
+CREATE TABLE food_opera_detail (
+    item_id BIGINT PRIMARY KEY,
+    sub_category VARCHAR(50),
+    cuisine_type VARCHAR(50),
+    ingredients TEXT,
+    preparation_method TEXT,
+    representative_dishes TEXT,
+    historical_origin TEXT,
+    current_status TEXT,
+    preservation_level VARCHAR(20),
+    FOREIGN KEY (item_id) REFERENCES cultural_item(id) ON DELETE CASCADE
+);

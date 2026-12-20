@@ -92,11 +92,7 @@ public class EventController {
     @Operation(summary = "批量导入事件", description = "通过Excel文件批量导入事件，表头：标题、朝代ID、年份、描述、历史意义")
     @PostMapping("/import")
     public ResponseEntity<Result<Map<String, Object>>> importExcel(@RequestParam("file") MultipartFile file) {
-        try {
-            int count = eventService.importFromExcel(file);
-            return ResponseEntity.ok(Result.success(Map.of("success", true, "message", "成功导入 " + count + " 条事件记录")));
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(Result.error(400, "导入失败: " + e.getMessage()));
-        }
+        int count = eventService.importFromExcel(file);
+        return ResponseEntity.ok(Result.success(Map.of("success", true, "message", "成功导入 " + count + " 条事件记录")));
     }
 }

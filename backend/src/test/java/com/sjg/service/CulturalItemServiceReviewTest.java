@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class CulturalItemServiceReviewTest {
 
@@ -34,6 +35,7 @@ class CulturalItemServiceReviewTest {
         item.setTitle("AI 条目");
         item.setSource("ai");
 
+        when(itemMapper.insert(any(CulturalItem.class))).thenReturn(1);
         service.create(request(item));
 
         assertEquals(CulturalItemService.STATUS_NEEDS_REVIEW, item.getStatus());
@@ -47,6 +49,7 @@ class CulturalItemServiceReviewTest {
         item.setTitle("人工条目");
         item.setSource("manual");
 
+        when(itemMapper.insert(any(CulturalItem.class))).thenReturn(1);
         service.create(request(item));
 
         assertEquals(CulturalItemService.STATUS_DRAFT, item.getStatus());
@@ -60,7 +63,8 @@ class CulturalItemServiceReviewTest {
                 mock(LiteratureDetailMapper.class), mock(FoodOperaDetailMapper.class), reviewMapper);
         ContentReview review = new ContentReview();
         review.setStatus(ContentReview.APPROVED);
-        org.mockito.Mockito.when(reviewMapper.selectOne(any())).thenReturn(review);
+        when(itemMapper.selectOne(any())).thenReturn(new CulturalItem());
+        when(reviewMapper.selectOne(any())).thenReturn(review);
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
                 () -> governedService.updateStatus(7L, CulturalItemService.STATUS_PUBLISHED));

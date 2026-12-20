@@ -21,16 +21,25 @@ public class ContentGovernanceCleanupService {
     private final ContentReviewMapper reviewMapper;
     private final ContentSourceLinkMapper sourceLinkMapper;
     private final PoemAnalysisMapper analysisMapper;
+    private final LearningMaterialGuard learningMaterials;
 
     public ContentGovernanceCleanupService(ContentReviewMapper reviewMapper,
                                             ContentSourceLinkMapper sourceLinkMapper) {
         this(reviewMapper, sourceLinkMapper, null);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public ContentGovernanceCleanupService(ContentReviewMapper reviewMapper,
                                             ContentSourceLinkMapper sourceLinkMapper,
                                             PoemAnalysisMapper analysisMapper) {
+        this(reviewMapper, sourceLinkMapper, analysisMapper, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ContentGovernanceCleanupService(ContentReviewMapper reviewMapper,
+                                            ContentSourceLinkMapper sourceLinkMapper,
+                                            PoemAnalysisMapper analysisMapper,
+                                            LearningMaterialGuard learningMaterials) {
+        this.learningMaterials = learningMaterials;
         this.reviewMapper = reviewMapper;
         this.sourceLinkMapper = sourceLinkMapper;
         this.analysisMapper = analysisMapper;
@@ -45,6 +54,7 @@ public class ContentGovernanceCleanupService {
     @Transactional
     public void deleteEntityReferences(String entityType, Collection<Long> entityIds) {
         if (entityType == null || entityIds == null || entityIds.isEmpty()) return;
+        if (learningMaterials != null) learningMaterials.requireUnreferenced(entityType, entityIds);
         sourceLinkMapper.delete(new LambdaQueryWrapper<ContentSourceLink>()
                 .eq(ContentSourceLink::getEntityType, entityType)
                 .in(ContentSourceLink::getEntityId, entityIds));
@@ -76,7 +86,7 @@ public class ContentGovernanceCleanupService {
         if (entityType == null || entityId == null || entityId <= 0) return;
         ContentReview existing = reviewMapper.selectOne(new LambdaQueryWrapper<ContentReview>()
                 .eq(ContentReview::getEntityType, entityType)
-                .eq(ContentReview::getEntityId, entityId));
+                .eq(ContentReview::getEntityId, entityId).last("FOR UPDATE"));
         if (existing != null) return;
         ContentReview review = new ContentReview();
         review.setEntityType(entityType);
@@ -84,7 +94,8 @@ public class ContentGovernanceCleanupService {
         review.setStatus(ContentReview.NEEDS_REVIEW);
         review.setReviewNote("新建实体待人工审核");
         review.setCreatedAt(LocalDateTime.now());
-        reviewMapper.insert(review);
+        review.setUpdatedAt(review.getCreatedAt());
+        ContentWrite.requireOne(reviewMapper.insert(review));
     }
 
     /** 实体内容被编辑后撤销公开资格，要求重新完成审核流转。 */
@@ -93,16 +104,16 @@ public class ContentGovernanceCleanupService {
         if (entityType == null || entityId == null || entityId <= 0) return;
         ContentReview existing = reviewMapper.selectOne(new LambdaQueryWrapper<ContentReview>()
                 .eq(ContentReview::getEntityType, entityType)
-                .eq(ContentReview::getEntityId, entityId));
+                .eq(ContentReview::getEntityId, entityId).last("FOR UPDATE"));
         if (existing == null) {
             ensureNeedsReview(entityType, entityId);
             return;
         }
-        if (ContentReview.NEEDS_REVIEW.equals(existing.getStatus())) return;
         existing.setStatus(ContentReview.NEEDS_REVIEW);
         existing.setReviewerId(null);
         existing.setReviewedAt(null);
         existing.setReviewNote("实体内容更新，需重新审核");
-        reviewMapper.updateById(existing);
+        existing.setUpdatedAt(LocalDateTime.now());
+        ContentWrite.requireOne(reviewMapper.updateById(existing));
     }
 }
