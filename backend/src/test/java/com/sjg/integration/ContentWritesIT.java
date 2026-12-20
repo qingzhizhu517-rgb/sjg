@@ -48,6 +48,7 @@ class ContentWritesIT {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired UserMapper users;
+    @Autowired com.sjg.service.UserService accounts;
     @Autowired JwtUtil jwt;
     @Autowired ObjectMapper json;
     @Autowired ContentReviewService reviews;
@@ -521,6 +522,36 @@ class ContentWritesIT {
         write("DELETE", "poets/41", null, 409);
         assertEquals("published", review("poet").get("status"));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM poem WHERE id=32", Integer.class));
+    }
+
+    @Test
+    void concurrentAdminDisablesLeaveOneActiveAdministrator() throws Exception {
+        jdbc.update("INSERT INTO user(id,username,password,role,status) VALUES (2,'other-editor','unused','admin','approved')");
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var start = new java.util.concurrent.CyclicBarrier(2);
+        try {
+            // 两位管理员均已通过身份验证，在进入同一业务方法前同时放行。
+            var first = pool.submit(() -> disableAtBarrier(start, 2L, "it-editor"));
+            var second = pool.submit(() -> disableAtBarrier(start, 1L, "other-editor"));
+            var results = java.util.List.of(first.get(15, java.util.concurrent.TimeUnit.SECONDS),
+                    second.get(15, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(1, jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM user WHERE status='approved' AND role='admin'", Integer.class));
+            assertEquals(1, results.stream().filter(Boolean::booleanValue).count());
+            assertEquals(1, jdbc.queryForObject("SELECT SUM(credential_version) FROM user", Integer.class));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private boolean disableAtBarrier(java.util.concurrent.CyclicBarrier start, Long target, String actor) throws Exception {
+        start.await(10, java.util.concurrent.TimeUnit.SECONDS);
+        try {
+            accounts.disable(target, actor);
+            return true;
+        } catch (com.sjg.exception.ContentConflictException e) {
+            return false;
+        }
     }
 
     @Test

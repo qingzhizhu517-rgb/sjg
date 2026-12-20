@@ -40,22 +40,36 @@ public class UserService {
 
     @Transactional
     public void approve(Long id) {
-        updateStatus(id, "pending", "approved", null);
+        updateStatus(lockUser(id), "pending", "approved");
     }
 
     @Transactional
     public void reject(Long id) {
-        updateStatus(id, "pending", "rejected", null);
+        updateStatus(lockUser(id), "pending", "rejected");
     }
 
     @Transactional
     public void disable(Long id, String operator) {
-        updateStatus(id, "approved", "disabled", operator);
+        User account = userMapper.selectOne(new LambdaQueryWrapper<User>()
+                .select(User::getId).eq(User::getUsername, operator));
+        if (account == null) throw new ContentConflictException("当前账号已失效，请重新登录");
+        Long actorId = account.getId();
+        if (actorId.equals(id)) throw new ContentConflictException("不能禁用当前登录账号");
+
+        // 先锁较小主键。互相禁用时，后到的事务必须重新核对操作者仍是有效管理员。
+        User first = lockUser(Math.min(actorId, id));
+        User second = lockUser(Math.max(actorId, id));
+        User actor = first.getId().equals(actorId) ? first : second;
+        if (!actor.getUsername().equals(operator) || !"approved".equals(actor.getStatus())
+                || !"admin".equals(actor.getRole())) {
+            throw new ContentConflictException("当前账号已无管理权限，请重新登录");
+        }
+        updateStatus(first.getId().equals(id) ? first : second, "approved", "disabled");
     }
 
     @Transactional
     public void enable(Long id) {
-        updateStatus(id, "disabled", "approved", null);
+        updateStatus(lockUser(id), "disabled", "approved");
     }
 
     @Transactional
@@ -66,11 +80,7 @@ public class UserService {
         saveAndInvalidateSessions(user);
     }
 
-    private void updateStatus(Long id, String expected, String status, String operator) {
-        User user = lockUser(id);
-        if (user.getUsername().equals(operator)) {
-            throw new ContentConflictException("不能禁用当前登录账号");
-        }
+    private void updateStatus(User user, String expected, String status) {
         if (!expected.equals(user.getStatus())) {
             throw new ContentConflictException("账号状态已变化，请刷新列表后重试");
         }

@@ -96,7 +96,11 @@ class PlatformSecurityIT {
         String token = jwt.generateToken(users.selectById(admin.getId()));
         assertEquals(200,get("/actuator/prometheus",token).statusCode());
         assertEquals(200,get("/v3/api-docs",token).statusCode());
-        userService.disable(admin.getId(), "another-admin"); userService.enable(admin.getId());
+        User operator = register("another-admin");
+        userService.approve(operator.getId());
+        jdbc.update("UPDATE user SET role='admin' WHERE id=?", operator.getId());
+        userService.disable(admin.getId(), operator.getUsername());
+        userService.enable(admin.getId());
         assertEquals(401,get("/actuator/prometheus",token).statusCode());
     }
 
