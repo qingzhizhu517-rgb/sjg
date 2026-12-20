@@ -3,6 +3,10 @@
     :model-value="visible"
     title="批量导入"
     @close="$emit('close')"
+    @closed="reset"
+    :show-close="!loading"
+    :close-on-click-modal="false"
+    :close-on-press-escape="!loading"
     width="500px"
     class="traditional-dialog"
   >
@@ -11,6 +15,9 @@
         drag
         :auto-upload="false"
         :on-change="handleChange"
+        :disabled="loading"
+        :show-file-list="false"
+        ref="uploader"
         accept=".xlsx,.xls"
         class="traditional-upload"
       >
@@ -18,7 +25,8 @@
           <el-icon class="upload-icon"><UploadFilled /></el-icon>
           <div class="upload-text">将 Excel 文件拖到此处</div>
           <div class="upload-hint">或 <em>点击选择文件</em></div>
-          <div class="upload-format">支持 .xlsx / .xls 格式</div>
+          <div class="upload-format">支持 .xlsx / .xls，首张工作表的第一行须为表头</div>
+          <div v-if="file" class="upload-text">已选择 {{ file.name }}</div>
         </div>
       </el-upload>
     </div>
@@ -32,8 +40,8 @@
     />
 
     <template #footer>
-      <el-button class="btn-outline" @click="$emit('close')">取消</el-button>
-      <el-button class="btn-zhu" type="primary" :loading="loading" @click="upload">
+      <el-button class="btn-outline" :disabled="loading" @click="$emit('close')">{{ result?.success ? '完成' : '取消' }}</el-button>
+      <el-button class="btn-zhu" type="primary" :loading="loading" :disabled="!file || loading" @click="upload">
         <el-icon><Upload /></el-icon>
         开始导入
       </el-button>
@@ -51,17 +59,39 @@ const file = ref(null)
 const loading = ref(false)
 const result = ref(null)
 
-const handleChange = (f) => { file.value = f.raw }
+const uploader = ref(null)
+const clearFile = () => {
+  file.value = null
+  uploader.value?.clearFiles()
+}
+const reset = () => {
+  if (loading.value) return
+  clearFile()
+  result.value = null
+}
+const handleChange = (selected) => {
+  if (loading.value) return
+  file.value = selected.raw
+  result.value = null
+}
 
 const upload = async () => {
-  if (!file.value) return
+  if (!file.value || loading.value) return
   loading.value = true
   try {
     const formData = new FormData()
     formData.append('file', file.value)
     result.value = await props.uploadFn(formData)
-    emit('success')
+    if (result.value?.success) emit('success')
+  } catch (error) {
+    const rejected = error?.response?.status >= 400 && error?.response?.status < 500
+    result.value = {
+      success: false,
+      message: rejected ? (error.response.data?.message || '导入失败，请核对文件')
+        : '导入结果未确认，请先刷新列表核对，避免重复导入',
+    }
   } finally {
+    clearFile()
     loading.value = false
   }
 }

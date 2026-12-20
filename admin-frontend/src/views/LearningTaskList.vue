@@ -12,10 +12,10 @@
       <template #title>任务操作失败</template>
       <template #default>
         <span>{{ operationError }}</span>
-        <el-button v-if="pendingOperation" link type="primary" @click="retryOperation"><el-icon><Refresh /></el-icon>重试</el-button>
+        <el-button v-if="pendingOperation" link type="primary" @click="retryOperation"><el-icon><Refresh /></el-icon>{{ pendingOperation === refreshTasks ? '刷新列表核对' : '重试加载' }}</el-button>
       </template>
     </el-alert>
-    <DataTable ref="table" :fetchFn="fetchTasks" :hideImport="true" :actionWidth="300" @add="openAdd" @edit="openEdit" @delete="handleDelete">
+    <DataTable ref="table" :fetchFn="fetchTasks" :canDelete="row => row.status !== 'published'" :actionWidth="300" @add="openAdd" @edit="openEdit" @delete="handleDelete">
       <template #toolbar="{ search }">
         <el-select v-model="status" placeholder="状态" clearable style="width: 130px" @change="search">
           <el-option label="草稿" value="draft" /><el-option label="已发布" value="published" /><el-option label="已下架" value="archived" />
@@ -28,29 +28,17 @@
       <el-table-column prop="status" label="状态" width="100">
         <template #default="{ row }"><el-tag size="small" :type="tagType(row.status)">{{ statusLabel(row.status) }}</el-tag></template>
       </el-table-column>
-      <template #actions="{ row }">
-        <el-button type="info" link class="action-link" @click="copyTask(row)"><el-icon><CopyDocument /></el-icon>复制</el-button>
-        <el-button v-if="row.status === 'draft'" type="success" link class="action-link" @click="changeStatus(row, 'published')">发布</el-button>
-        <el-button v-if="row.status === 'published'" type="warning" link class="action-link" @click="changeStatus(row, 'archived')">下架</el-button>
-        <el-button v-if="row.status === 'archived'" type="info" link class="action-link" @click="changeStatus(row, 'draft')">恢复草稿</el-button>
+      <template #actions="{ row, busy, run }">
+        <el-button type="info" link class="action-link" :disabled="busy" @click="run(copyTask, row)"><el-icon><CopyDocument /></el-icon>复制</el-button>
+        <el-button v-if="row.status === 'draft'" type="success" link class="action-link" :disabled="busy" @click="run(() => changeStatus(row, 'published'))">发布</el-button>
+        <el-button v-if="row.status === 'published'" type="warning" link class="action-link" :disabled="busy" @click="run(() => changeStatus(row, 'archived'))">下架</el-button>
+        <el-button v-if="row.status === 'archived'" type="info" link class="action-link" :disabled="busy" @click="run(() => changeStatus(row, 'draft'))">恢复草稿</el-button>
       </template>
     </DataTable>
     <FormDialog :visible="dialogVisible" :isEdit="isEdit" :initialData="current" :submitFn="handleSubmit" @close="dialogVisible = false" @success="table.fetch()">
       <template #default="{ form }">
-        <el-alert
-          v-if="operationError && dialogVisible"
-          type="error"
-          :closable="false"
-          show-icon
-          role="alert"
-          class="task-operation-alert"
-        >
-          <template #title>任务操作失败</template>
-          <template #default>
-            <span>{{ operationError }}</span>
-            <el-button v-if="pendingOperation" link type="primary" @click="retryOperation"><el-icon><Refresh /></el-icon>重试</el-button>
-          </template>
-        </el-alert>
+        <el-alert v-if="isEdit && current.status === 'published'" type="warning" show-icon :closable="false"
+          title="保存后任务会退回草稿，分享链接暂时停用，已有作答保留。需要保留线上版本时，请先复制成草稿。" />
         <el-form-item label="任务名称" required><el-input v-model="form.title" /></el-form-item>
         <el-form-item label="分享 ID" required><el-input v-model="form.taskCode" placeholder="如 jinan-poetry-01" :disabled="isEdit" /></el-form-item>
         <el-form-item label="主城市"><el-input v-model="form.city" placeholder="济南或泰安" /></el-form-item>
@@ -105,22 +93,16 @@ const openEdit = async row => {
   }
 }
 
-const retrySubmit = async form => {
-  await handleSubmit(form)
-  dialogVisible.value = false
-  await table.value?.fetch?.()
+const refreshTasks = async () => {
+  clearOperationError()
+  await table.value?.fetch()
 }
 
 const handleSubmit = async form => {
   clearOperationError()
-  try {
-    if (isEdit.value) await api.put(`/admin/learning-tasks/${form.id}`, form)
-    else await api.post('/admin/learning-tasks', form)
-    ElMessage.success(isEdit.value ? '更新成功' : '创建成功')
-  } catch (error) {
-    setOperationError(error, isEdit.value ? '任务更新失败，请重试' : '任务创建失败，请重试', () => retrySubmit(form))
-    throw error
-  }
+  if (isEdit.value) await api.put(`/admin/learning-tasks/${form.id}`, form)
+  else await api.post('/admin/learning-tasks', form)
+  ElMessage.success(isEdit.value ? '更新成功' : '创建成功')
 }
 
 const copyTask = async row => {
@@ -133,31 +115,38 @@ const copyTask = async row => {
     current.value = copied
     dialogVisible.value = true
   } catch (error) {
-    setOperationError(error, '任务复制失败，请重试', () => copyTask(row))
+    setOperationError(error, '任务复制结果未确认，请刷新列表核对', refreshTasks)
   }
 }
 
 const changeStatus = async (row, next) => {
   clearOperationError()
   try {
+    if (next === 'archived') {
+      await ElMessageBox.confirm(`下架任务「${row.title}」后，分享链接将停止访问，已有作答记录保留。`,
+        '确认下架', { confirmButtonText: '确认下架', cancelButtonText: '取消', type: 'warning' })
+    }
     await api.put(`/admin/learning-tasks/${row.id}/status`, { status: next })
     ElMessage.success(`已${statusLabel(next)}`)
     table.value.fetch()
   } catch (error) {
-    setOperationError(error, `任务${statusLabel(next)}失败，请重试`, () => changeStatus(row, next))
+    if (isUserCancel(error)) return
+    setOperationError(error, '任务状态未确认，请刷新列表核对', refreshTasks)
   }
 }
 
 const handleDelete = async row => {
+  if (row.status === 'published') return
   clearOperationError()
   try {
-    await ElMessageBox.confirm(`确定删除任务「${row.title}」吗？`, '确认删除', { type: 'warning' })
+    await ElMessageBox.confirm(`永久删除任务「${row.title}」？分享码将失效，有学生作答记录的任务不能删除。`, '确认删除',
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' })
     await api.delete(`/admin/learning-tasks/${row.id}`)
     ElMessage.success('删除成功')
     table.value.fetch()
   } catch (error) {
     if (isUserCancel(error)) return
-    setOperationError(error, '任务删除失败，请重试', () => handleDelete(row))
+    setOperationError(error, '任务删除结果未确认，请刷新列表核对', refreshTasks)
   }
 }
 const statusLabel = value => ({ draft: '草稿', published: '已发布', archived: '已下架' }[value] || value)

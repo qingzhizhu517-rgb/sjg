@@ -42,11 +42,12 @@ test('审核取消不被当成接口失败，接口失败保留可重试状态',
   assert.match(source, /reviewActionError/)
 })
 
-test('探究任务编辑、复制、发布和下架失败保留页面上下文及重试入口', () => {
+test('探究任务保留详情加载重试，写操作失败后引导刷新核对', () => {
   assert.match(learningTaskSource, /const operationError\s*=\s*ref\(['"]['"]\)/)
   assert.match(learningTaskSource, /operationError[\s\S]*?重试/)
   assert.match(learningTaskSource, /const retryOperation\s*=\s*async/)
-  assert.match(learningTaskSource, /const retrySubmit\s*=\s*async[\s\S]*dialogVisible\.value\s*=\s*false/)
+  assert.match(learningTaskSource, /刷新列表核对/)
+  assert.doesNotMatch(learningTaskSource, /retrySubmit|\(\) => (copyTask|changeStatus|handleDelete)\(row\)\s*\)\s*$/m)
   assert.match(learningTaskSource, /openEdit[\s\S]*?catch \(error\)[\s\S]*?setOperationError/)
   assert.match(learningTaskSource, /copyTask[\s\S]*?catch \(error\)[\s\S]*?setOperationError/)
   assert.match(learningTaskSource, /changeStatus[\s\S]*?catch \(error\)[\s\S]*?setOperationError/)

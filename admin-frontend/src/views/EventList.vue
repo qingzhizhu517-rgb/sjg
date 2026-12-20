@@ -16,7 +16,7 @@
       </el-table-column>
     </DataTable>
 
-    <FormDialog :visible="dialogVisible" :isEdit="isEdit" :initialData="current" :submitFn="handleSubmit"
+    <FormDialog review-required :visible="dialogVisible" :isEdit="isEdit" :initialData="current" :submitFn="handleSubmit"
       @close="dialogVisible = false" @success="table.fetch()">
       <template #default="{ form }">
         <el-form-item label="标题" required>
@@ -49,8 +49,9 @@
 <script setup>
 import { firstMediaUrl as getFirstImage, parseMediaUrls as parseImageUrls } from '@sjg/shared'
 import { ref, onMounted } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import api from '../api'
+import { deleteContent } from '../utils/deleteContent'
 import DataTable from '../components/DataTable.vue'
 import FormDialog from '../components/FormDialog.vue'
 import ImportDialog from '../components/ImportDialog.vue'
@@ -92,27 +93,10 @@ const handleSubmit = async (form) => {
   delete payload.imageUrlArray
   if (isEdit.value) await api.put(`/admin/events/${form.id}`, payload)
   else await api.post('/admin/events', payload)
-  ElMessage.success(isEdit.value ? '更新成功' : '创建成功')
+  ElMessage.success('已保存，待审核发布')
 }
 
-const handleDelete = async (row) => {
-  try {
-    await ElMessageBox.confirm(
-      `确定要删除事件「${row.title}」吗？此操作不可恢复。`,
-      '确认删除',
-      {
-        confirmButtonText: '确认删除',
-        cancelButtonText: '取消',
-        type: 'warning',
-      }
-    )
-    await api.delete(`/admin/events/${row.id}`)
-    ElMessage.success('删除成功')
-    table.value.fetch()
-  } catch {
-    // 用户取消删除
-  }
-}
+const handleDelete = row => deleteContent('events', row, table)
 
 const importEvents = async (formData) => {
   return await api.post('/admin/events/import', formData)

@@ -7,6 +7,7 @@
           placeholder="搜索..."
           style="width: 260px;"
           @keyup.enter="search"
+          @clear="search"
           clearable
           prefix-icon="Search"
         />
@@ -16,12 +17,12 @@
         </el-button>
         <slot name="toolbar" :search="search" />
       </div>
-      <div class="action-group">
-        <el-button v-if="!hideImport" class="btn-outline" @click="$emit('import')">
+      <div v-if="onImport || onAdd" class="action-group">
+        <el-button v-if="onImport" class="btn-outline" :disabled="acting" @click="runAction(onImport)">
           <el-icon><Upload /></el-icon>
           批量导入
         </el-button>
-        <el-button class="btn-zhu" type="primary" @click="$emit('add')">
+        <el-button v-if="onAdd" class="btn-zhu" type="primary" :disabled="acting" @click="runAction(onAdd)">
           <el-icon><Plus /></el-icon>
           新增
         </el-button>
@@ -39,77 +40,110 @@
 
     <el-table :data="data" v-loading="loading" stripe class="traditional-table" style="width: 100%; height: 100%">
       <slot />
-      <el-table-column label="操作" :width="actionWidth" fixed="right">
+      <el-table-column v-if="onEdit || onDelete || $slots.actions" label="操作" :width="actionWidth" fixed="right">
         <template #default="{ row }">
-          <el-button type="primary" link class="action-link edit" @click="$emit('edit', row)">
+          <el-button v-if="onEdit" type="primary" link class="action-link edit" :disabled="acting" @click="runAction(onEdit, row)">
             <el-icon><Edit /></el-icon>
             编辑
           </el-button>
-          <slot name="actions" :row="row" />
-          <el-popconfirm title="确定删除此条记录？" @confirm="$emit('delete', row)" confirm-button-text="确定" cancel-button-text="取消">
-            <template #reference>
-              <el-button type="danger" link class="action-link delete">
-                <el-icon><Delete /></el-icon>
-                删除
-              </el-button>
-            </template>
-          </el-popconfirm>
+          <slot name="actions" :row="row" :busy="acting" :run="runAction" />
+          <el-button v-if="onDelete && (!canDelete || canDelete(row))" type="danger" link class="action-link delete"
+            :disabled="acting" @click="runAction(onDelete, row)">
+            <el-icon><Delete /></el-icon>
+            删除
+          </el-button>
         </template>
       </el-table-column>
     </el-table>
 
     <el-pagination
       class="traditional-pagination"
-      v-model:current-page="page"
-      v-model:page-size="size"
+      :current-page="page"
+      :page-size="size"
       :total="total"
       :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next"
-      @current-change="fetch"
-      @size-change="fetch"
+      @update:current-page="changePage"
+      @update:page-size="changeSize"
     />
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 
+// Vue 将 @add、@edit 等监听器作为回调传入。未接入的动作不会生成按钮。
 const props = defineProps({
-  fetchFn: Function,
-  hideImport: { type: Boolean, default: false },
+  fetchFn: { type: Function, required: true },
+  onAdd: Function,
+  onEdit: Function,
+  onImport: Function,
+  onDelete: Function,
+  canDelete: Function,
   actionWidth: { type: [Number, String], default: 200 },
 })
-const emit = defineEmits(['add', 'edit', 'delete', 'import'])
 
 const data = ref([])
 const loading = ref(false)
+const acting = ref(false)
 const error = ref('')
 const keyword = ref('')
 const page = ref(1)
 const size = ref(10)
 const total = ref(0)
+let requestNumber = 0
+let disposed = false
+
+const runAction = async (action, row) => {
+  if (acting.value || disposed) return
+  acting.value = true
+  try {
+    await action(row)
+  } finally {
+    acting.value = false
+  }
+}
 
 const fetch = async () => {
+  if (disposed) return
+  const request = ++requestNumber
   loading.value = true
   error.value = ''
   try {
     const result = await props.fetchFn(page.value, size.value, keyword.value)
-    data.value = Array.isArray(result?.records) ? result.records : []
+    if (request !== requestNumber) return
     total.value = Number(result?.total) || 0
+    const lastPage = Math.max(1, Math.ceil(total.value / size.value))
+    if (page.value > lastPage) {
+      page.value = lastPage
+      return fetch()
+    }
+    data.value = Array.isArray(result?.records) ? result.records : []
   } catch (e) {
+    if (request !== requestNumber) return
     data.value = []
     total.value = 0
     error.value = e?.message || '列表暂时无法加载，请稍后重试'
   } finally {
-    loading.value = false
+    if (request === requestNumber) loading.value = false
   }
 }
 
-const search = () => { page.value = 1; fetch() }
+const search = () => { page.value = 1; return fetch() }
+const changePage = (next) => {
+  if (next === page.value) return
+  page.value = next
+  return fetch()
+}
+const changeSize = (next) => {
+  size.value = next
+  return search()
+}
 
 onMounted(fetch)
+onBeforeUnmount(() => { disposed = true; requestNumber++ })
 
-defineExpose({ fetch })
+defineExpose({ fetch, search })
 </script>
 
 <style scoped>

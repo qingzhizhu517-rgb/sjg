@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { setupPage } from '../display-v2/tests/helpers/componentSetup.js'
+import { setupPage, testRoute } from '../display-v2/tests/helpers/componentSetup.js'
 
 const records = [
   { id: 10, entityType: 'poem', entityId: 1, status: 'needs_review' },
@@ -9,7 +9,9 @@ const records = [
 ]
 async function page(post, confirm = async () => {}) {
   let gets = 0
+  const { route, router } = testRoute('/content-governance')
   const fixture = await setupPage('../../admin-frontend/src/views/ContentGovernance.vue', {
+    useRoute: () => route, useRouter: () => router,
     api: { get: async () => { gets++; return { records, total: 3 } }, post },
     ElMessage: { warning() {}, success() {} }, ElMessageBox: { confirm },
   })
@@ -86,6 +88,7 @@ test('来源待补充发布须显式勾选，确认说明与请求一致', async
   fixture.state.allowUnreferenced.value = true
   await fixture.state.submitBatchReview()
   assert.equal(sent.allowUnreferenced, true)
+  assert.equal(fixture.state.allowUnreferenced.value, false)
   assert.match(confirmation, /来源待补充/)
   assert.match(confirmation, /不进入 AI/)
   fixture.dispose()

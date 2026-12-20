@@ -8,7 +8,7 @@
       <el-tab-pane label="已拒绝" name="rejected" />
       <el-tab-pane label="已禁用" name="disabled" />
     </el-tabs>
-    <DataTable ref="table" :fetchFn="fetchUsers">
+    <DataTable ref="table" :fetchFn="fetchUsers" :actionWidth="225">
       <el-table-column type="index" label="序号" width="70" />
       <el-table-column prop="username" label="用户名" width="150" />
       <el-table-column prop="role" label="角色" width="100">
@@ -26,38 +26,39 @@
         </template>
       </el-table-column>
       <el-table-column prop="createdAt" label="创建时间" min-width="180" />
-      <el-table-column label="操作" width="200" fixed="right">
-        <template #default="{ row }">
+      <template #actions="{ row, run, busy }">
           <template v-if="row.status === 'pending'">
-            <el-button type="success" link class="action-link" @click="handleApprove(row)">
+            <el-button type="success" link class="action-link" :disabled="busy" @click="run(() => changeStatus(row, 'approve'))">
               <el-icon><Check /></el-icon> 批准
             </el-button>
-            <el-button type="danger" link class="action-link" @click="handleReject(row)">
+            <el-button type="danger" link class="action-link" :disabled="busy" @click="run(() => changeStatus(row, 'reject'))">
               <el-icon><Close /></el-icon> 拒绝
             </el-button>
           </template>
           <template v-else-if="row.status === 'approved'">
-            <el-button type="warning" link class="action-link" @click="handleDisable(row)">
+            <span v-if="row.username === currentUser">当前账号</span>
+            <el-button v-else type="warning" link class="action-link" :disabled="busy" @click="run(() => changeStatus(row, 'disable'))">
               <el-icon><Lock /></el-icon> 禁用
             </el-button>
-            <el-button type="primary" link class="action-link" @click="openResetPassword(row)">
+            <el-button type="primary" link class="action-link" :disabled="busy" @click="openResetPassword(row)">
               <el-icon><Key /></el-icon> 重置密码
             </el-button>
           </template>
           <template v-else-if="row.status === 'disabled'">
-            <el-button type="success" link class="action-link" @click="handleEnable(row)">
+            <el-button type="success" link class="action-link" :disabled="busy" @click="run(() => changeStatus(row, 'enable'))">
               <el-icon><Unlock /></el-icon> 启用
             </el-button>
-            <el-button type="primary" link class="action-link" @click="openResetPassword(row)">
+            <el-button type="primary" link class="action-link" :disabled="busy" @click="openResetPassword(row)">
               <el-icon><Key /></el-icon> 重置密码
             </el-button>
           </template>
-        </template>
-      </el-table-column>
+          <span v-else>无可用操作</span>
+      </template>
     </DataTable>
 
     <!-- 重置密码弹窗 -->
-    <el-dialog v-model="resetDialogVisible" title="重置密码" width="400px">
+    <el-dialog v-model="resetDialogVisible" title="重置密码" width="400px" :close-on-click-modal="false"
+      :close-on-press-escape="!resetLoading" :show-close="!resetLoading" @closed="resetForm.newPassword = ''">
       <el-form :model="resetForm" label-width="80px">
         <el-form-item label="用户名">
           <el-input :value="resetForm.username" disabled />
@@ -67,7 +68,7 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="resetDialogVisible = false">取消</el-button>
+        <el-button :disabled="resetLoading" @click="resetDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="resetLoading" @click="handleResetPassword">确定</el-button>
       </template>
     </el-dialog>
@@ -81,6 +82,7 @@ import api from '../api'
 import DataTable from '../components/DataTable.vue'
 
 const table = ref(null)
+const currentUser = localStorage.getItem('username')
 const statusFilter = ref('')
 const resetDialogVisible = ref(false)
 const resetLoading = ref(false)
@@ -89,9 +91,7 @@ const resetForm = ref({ id: null, username: '', newPassword: '' })
 const fetchUsers = (page, size, keyword) =>
   api.get('/admin/users', { params: { page, size, keyword, status: statusFilter.value || undefined } })
 
-const handleTabChange = () => {
-  table.value.fetch()
-}
+const handleTabChange = () => table.value?.search()
 
 const statusTagType = (status) => {
   const map = { pending: 'warning', approved: 'success', rejected: 'danger', disabled: 'info' }
@@ -103,32 +103,22 @@ const statusLabel = (status) => {
   return map[status] || status
 }
 
-const handleApprove = async (row) => {
-  await ElMessageBox.confirm(`确定批准用户 "${row.username}"？`, '确认操作')
-  await api.put(`/admin/users/${row.id}/approve`)
-  ElMessage.success('已批准')
-  table.value.fetch()
-}
-
-const handleReject = async (row) => {
-  await ElMessageBox.confirm(`确定拒绝用户 "${row.username}"？`, '确认操作')
-  await api.put(`/admin/users/${row.id}/reject`)
-  ElMessage.success('已拒绝')
-  table.value.fetch()
-}
-
-const handleDisable = async (row) => {
-  await ElMessageBox.confirm(`确定禁用用户 "${row.username}"？`, '确认操作')
-  await api.put(`/admin/users/${row.id}/disable`)
-  ElMessage.success('已禁用')
-  table.value.fetch()
-}
-
-const handleEnable = async (row) => {
-  await ElMessageBox.confirm(`确定启用用户 "${row.username}"？`, '确认操作')
-  await api.put(`/admin/users/${row.id}/enable`)
-  ElMessage.success('已启用')
-  table.value.fetch()
+const statusActions = { approve: '批准', reject: '拒绝', disable: '禁用', enable: '启用' }
+const changeStatus = async (row, action) => {
+  const label = statusActions[action]
+  if (!label || (action === 'disable' && row.username === currentUser)) return
+  try {
+    await ElMessageBox.confirm(`确定${label}用户「${row.username}」？`, '确认操作', {
+      confirmButtonText: label, cancelButtonText: '取消', type: 'warning',
+    })
+    await api.put(`/admin/users/${row.id}/${action}`)
+    ElMessage.success(`已${label}`)
+    await table.value?.fetch()
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    if (error?.response?.status === 409) await table.value?.fetch()
+    if (!error?.__sjgHandled) ElMessage.error(error?.message || '操作失败，请刷新列表核对')
+  }
 }
 
 const openResetPassword = (row) => {
@@ -137,6 +127,7 @@ const openResetPassword = (row) => {
 }
 
 const handleResetPassword = async () => {
+  if (resetLoading.value) return
   if (!resetForm.value.newPassword) {
     ElMessage.error('请输入新密码')
     return
@@ -148,6 +139,8 @@ const handleResetPassword = async () => {
     })
     ElMessage.success('密码重置成功')
     resetDialogVisible.value = false
+  } catch (error) {
+    if (!error?.__sjgHandled) ElMessage.error(error?.message || '密码重置失败')
   } finally {
     resetLoading.value = false
   }

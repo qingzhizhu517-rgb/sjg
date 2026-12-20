@@ -22,7 +22,7 @@
       <el-table-column prop="content" label="内容" show-overflow-tooltip />
     </DataTable>
 
-    <FormDialog :visible="dialogVisible" :isEdit="isEdit" :initialData="current" :submitFn="handleSubmit"
+    <FormDialog review-required :visible="dialogVisible" :isEdit="isEdit" :initialData="current" :submitFn="handleSubmit"
       @close="dialogVisible = false" @success="table.fetch()">
       <template #default="{ form }">
         <el-form-item label="标题" required>
@@ -67,8 +67,9 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import api from '../api'
+import { deleteContent } from '../utils/deleteContent'
 import DataTable from '../components/DataTable.vue'
 import FormDialog from '../components/FormDialog.vue'
 import ImportDialog from '../components/ImportDialog.vue'
@@ -103,27 +104,10 @@ const openEdit = (row) => { isEdit.value = true; current.value = { ...row }; dia
 const handleSubmit = async (form) => {
   if (isEdit.value) await api.put(`/admin/poems/${form.id}`, form)
   else await api.post('/admin/poems', form)
-  ElMessage.success(isEdit.value ? '更新成功' : '创建成功')
+  ElMessage.success('已保存，待审核发布')
 }
 
-const handleDelete = async (row) => {
-  try {
-    await ElMessageBox.confirm(
-      `确定要删除诗词「${row.title}」吗？此操作不可恢复。`,
-      '确认删除',
-      {
-        confirmButtonText: '确认删除',
-        cancelButtonText: '取消',
-        type: 'warning',
-      }
-    )
-    await api.delete(`/admin/poems/${row.id}`)
-    ElMessage.success('删除成功')
-    table.value.fetch()
-  } catch {
-    // 用户取消删除
-  }
-}
+const handleDelete = row => deleteContent('poems', row, table)
 
 const importPoems = async (formData) => {
   return await api.post('/admin/poems/import', formData)
