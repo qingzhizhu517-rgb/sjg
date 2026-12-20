@@ -102,13 +102,9 @@ public class PoetController {
             @Parameter(description = "诗人ID", example = "1", required = true) @PathVariable Long id,
             @Parameter(description = "上传的文件", required = true) @RequestParam("file") MultipartFile file,
             @Parameter(description = "图片类型: avatar (真实头像) 或 avatarAnime (动漫头像)", example = "avatar") @RequestParam(defaultValue = "avatar") String type,
-            @Parameter(description = "更新模式: replace (替换, 默认) 或 append (追加)", example = "replace") @RequestParam(defaultValue = "replace") String mode) {
-        try {
-            Map<String, Object> result = poetService.updateAvatar(id, file, type, mode);
-            return ResponseEntity.ok(Result.success(result));
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(Result.error(400, "更新图片失败: " + e.getMessage()));
-        }
+            @Parameter(description = "更新模式: replace (替换, 默认) 或 append (追加)", example = "replace") @RequestParam(defaultValue = "replace") String mode)
+            throws java.io.IOException {
+        return ResponseEntity.ok(Result.success(poetService.updateAvatar(id, file, type, mode)));
     }
 
     /**
@@ -117,11 +113,7 @@ public class PoetController {
     @Operation(summary = "批量导入诗人", description = "通过Excel文件批量导入诗人，表头：名称、朝代ID、出生年、卒年、出生地、简介、风格")
     @PostMapping("/import")
     public ResponseEntity<Result<Map<String, Object>>> importExcel(@RequestParam("file") MultipartFile file) {
-        try {
-            int count = poetService.importFromExcel(file);
-            return ResponseEntity.ok(Result.success(Map.of("success", true, "message", "成功导入 " + count + " 条诗人记录")));
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(Result.error(400, "导入失败: " + e.getMessage()));
-        }
+        int count = poetService.importFromExcel(file);
+        return ResponseEntity.ok(Result.success(Map.of("success", true, "message", "成功导入 " + count + " 条诗人记录")));
     }
 }

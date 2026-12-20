@@ -68,8 +68,9 @@ public class UserController {
     @Operation(summary = "禁用用户", description = "将已批准用户状态设为已禁用")
     @PutMapping("/{id}/disable")
     public ResponseEntity<Result<Map<String, String>>> disable(
-            @Parameter(description = "用户ID", example = "1", required = true) @PathVariable Long id) {
-        userService.disable(id);
+            @Parameter(description = "用户ID", example = "1", required = true) @PathVariable Long id,
+            java.security.Principal principal) {
+        userService.disable(id, principal.getName());
         return ResponseEntity.ok(Result.success(Map.of("message", "已禁用")));
     }
 

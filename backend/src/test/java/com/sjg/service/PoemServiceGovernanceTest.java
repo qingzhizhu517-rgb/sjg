@@ -23,6 +23,7 @@ class PoemServiceGovernanceTest {
         PoemMapper poemMapper = mock(PoemMapper.class);
         ContentGovernanceCleanupService cleanup = mock(ContentGovernanceCleanupService.class);
         when(poemMapper.selectById(42L)).thenReturn(new com.sjg.entity.Poem());
+        when(poemMapper.updateById(any(com.sjg.entity.Poem.class))).thenReturn(1);
         PoemService service = new PoemService(poemMapper, mock(PoemEventMapper.class),
                 mock(PoetMapper.class), mock(ScenicSpotMapper.class), cleanup);
 
@@ -53,6 +54,8 @@ class PoemServiceGovernanceTest {
         PoemService service = new PoemService(poemMapper, poemEventMapper,
                 mock(PoetMapper.class), mock(ScenicSpotMapper.class), cleanup);
 
+        when(poemMapper.selectOne(any())).thenReturn(new com.sjg.entity.Poem());
+        when(poemMapper.deleteById(42L)).thenReturn(1);
         service.delete(42L);
 
         var order = inOrder(poemEventMapper, cleanup, poemMapper);

@@ -1,6 +1,10 @@
 package com.sjg.controller.admin;
 
 import com.sjg.dto.Result;
+import com.sjg.config.GlobalExceptionHandler;
+import com.sjg.service.PoemAnalysisService;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import com.sjg.entity.Event;
 import com.sjg.entity.Poem;
 import com.sjg.entity.Poet;
@@ -16,6 +20,9 @@ import org.springframework.http.ResponseEntity;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.mockito.Mockito.*;
 
 class CrudControllerInputTest {
@@ -62,6 +69,24 @@ class CrudControllerInputTest {
 
         assertBadRequest(response, "事件不能为空");
         verifyNoInteractions(service);
+    }
+
+    @Test
+    void integrationFailuresDoNotReturnStorageOrAnalysisDetails() throws Exception {
+        PoetService poets = mock(PoetService.class);
+        PoemAnalysisService analyses = mock(PoemAnalysisService.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new PoetController(poets), new PoemAnalysisAdminController(analyses))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        var file = new MockMultipartFile("file", "portrait.png", "image/png", new byte[] {1, 2});
+        when(poets.updateAvatar(eq(1L), any(), eq("avatar"), eq("replace")))
+                .thenThrow(new java.io.IOException("private-storage-diagnostic"));
+        when(analyses.startBatch(null, null, true)).thenThrow(new RuntimeException("private-model-diagnostic"));
+        var avatar = mvc.perform(multipart("/api/admin/poets/1/avatar").file(file)).andReturn().getResponse();
+        var batch = mvc.perform(post("/api/admin/poems/analysis/batch")).andReturn().getResponse();
+        for (var response : java.util.List.of(avatar, batch)) {
+            assertEquals(500, response.getStatus());
+            assertFalse(response.getContentAsString().contains("private-"));
+        }
     }
 
     private void assertBadRequest(ResponseEntity<Result<Map<String, String>>> response, String message) {

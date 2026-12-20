@@ -16,7 +16,7 @@
       </el-table-column>
     </DataTable>
 
-    <FormDialog
+    <FormDialog review-required
       :visible="dialogVisible"
       :isEdit="isEdit"
       :initialData="currentPoet"
@@ -61,8 +61,9 @@
 <script setup>
 import { firstMediaUrl as getFirstImage, parseMediaUrls as parseImageUrls } from '@sjg/shared'
 import { ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import api from '../api'
+import { deleteContent } from '../utils/deleteContent'
 import DataTable from '../components/DataTable.vue'
 import FormDialog from '../components/FormDialog.vue'
 import ImportDialog from '../components/ImportDialog.vue'
@@ -108,27 +109,10 @@ const handleSubmit = async (form) => {
   } else {
     await api.post('/admin/poets', payload)
   }
-  ElMessage.success(isEdit.value ? '更新成功' : '创建成功')
+  ElMessage.success('已保存，待审核发布')
 }
 
-const handleDelete = async (row) => {
-  try {
-    await ElMessageBox.confirm(
-      `确定要删除诗人「${row.name}」吗？该诗人关联的所有诗词和诗人关系也将被一并删除，此操作不可恢复。`,
-      '确认删除',
-      {
-        confirmButtonText: '确认删除',
-        cancelButtonText: '取消',
-        type: 'warning',
-      }
-    )
-    await api.delete(`/admin/poets/${row.id}`)
-    ElMessage.success('删除成功')
-    table.value.fetch()
-  } catch {
-    // 用户取消删除
-  }
-}
+const handleDelete = row => deleteContent('poets', row, table)
 
 const importPoets = async (formData) => {
   formData.append('directory', 'poets')

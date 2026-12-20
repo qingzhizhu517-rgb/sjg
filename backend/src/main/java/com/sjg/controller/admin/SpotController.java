@@ -93,11 +93,7 @@ public class SpotController {
     @Operation(summary = "批量导入景点", description = "通过Excel文件批量导入景点，表头：名称、地区、地址、经度、纬度、介绍")
     @PostMapping("/import")
     public ResponseEntity<Result<Map<String, Object>>> importExcel(@RequestParam("file") MultipartFile file) {
-        try {
-            int count = spotService.importFromExcel(file);
-            return ResponseEntity.ok(Result.success(Map.of("success", true, "message", "成功导入 " + count + " 条景点记录")));
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(Result.error(400, "导入失败: " + e.getMessage()));
-        }
+        int count = spotService.importFromExcel(file);
+        return ResponseEntity.ok(Result.success(Map.of("success", true, "message", "成功导入 " + count + " 条景点记录")));
     }
 }

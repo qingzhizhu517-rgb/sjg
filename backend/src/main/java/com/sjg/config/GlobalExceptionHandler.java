@@ -2,6 +2,8 @@ package com.sjg.config;
 
 import com.sjg.dto.Result;
 import com.sjg.exception.BusinessException;
+import com.sjg.exception.ContentConflictException;
+import com.sjg.exception.ContentNotFoundException;
 import com.sjg.exception.TooManyRequestsException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -72,6 +74,16 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(RuntimeException.class)
     public ResponseEntity<Result<Void>> handleRuntimeException(RuntimeException e) {
         return handleException(e);
+    }
+
+    @ExceptionHandler(ContentNotFoundException.class)
+    public ResponseEntity<Result<Void>> handleMissingContent(ContentNotFoundException e) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Result.error(404, e.getMessage()));
+    }
+
+    @ExceptionHandler(ContentConflictException.class)
+    public ResponseEntity<Result<Void>> handleContentConflict(ContentConflictException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Result.error(409, e.getMessage()));
     }
 
     @ExceptionHandler(BusinessException.class)

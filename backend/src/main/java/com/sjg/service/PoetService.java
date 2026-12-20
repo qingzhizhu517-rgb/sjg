@@ -1,16 +1,18 @@
 package com.sjg.service;
 
+import com.sjg.exception.BusinessException;
+import com.sjg.exception.ContentNotFoundException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sjg.dto.PageResult;
 import com.sjg.entity.Poet;
 import com.sjg.entity.Poem;
+import com.sjg.entity.PoemEvent;
 import com.sjg.entity.PoetRelation;
 import com.sjg.mapper.PoetMapper;
 import com.sjg.mapper.PoemMapper;
+import com.sjg.mapper.PoemEventMapper;
 import com.sjg.mapper.PoetRelationMapper;
-import org.apache.poi.ss.usermodel.*;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -25,7 +27,6 @@ import java.util.stream.Collectors;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.core.type.TypeReference;
 import com.sjg.util.PoetCompletenessCalculator;
-import org.springframework.beans.factory.annotation.Autowired;
 
 @Service
 public class PoetService {
@@ -34,17 +35,13 @@ public class PoetService {
     private final OssService ossService;
     private final PoemMapper poemMapper;
     private final PoetRelationMapper poetRelationMapper;
+    private final PoemEventMapper poemEventMapper;
     private final ContentGovernanceCleanupService governanceCleanup;
 
     public PoetService(PoetMapper poetMapper, OssService ossService, PoemMapper poemMapper,
-                       PoetRelationMapper poetRelationMapper) {
-        this(poetMapper, ossService, poemMapper, poetRelationMapper, null);
-    }
-
-    @Autowired
-    public PoetService(PoetMapper poetMapper, OssService ossService, PoemMapper poemMapper,
-                       PoetRelationMapper poetRelationMapper,
-                       ContentGovernanceCleanupService governanceCleanup) {
+                       PoetRelationMapper poetRelationMapper, ContentGovernanceCleanupService governanceCleanup,
+                       PoemEventMapper poemEventMapper) {
+        this.poemEventMapper = poemEventMapper;
         this.poetMapper = poetMapper;
         this.ossService = ossService;
         this.poemMapper = poemMapper;
@@ -112,44 +109,54 @@ public class PoetService {
         return poetMapper.selectById(id);
     }
 
+    @Transactional
     public void create(Poet poet) {
-        poetMapper.insert(poet);
+        ContentWrite.validateId(null, poet.getId());
+        ContentWrite.validateTitle(null, poet.getName());
+        poet.setCreatedAt(null);
+        poet.setUpdatedAt(null);
+        ContentWrite.requireOne(poetMapper.insert(poet));
         if (governanceCleanup != null) governanceCleanup.ensureNeedsReview("poet", poet.getId());
     }
 
+    @Transactional
     public void update(Long id, Poet poet) {
         if (id == null || id <= 0 || poetMapper.selectById(id) == null) {
-            throw new IllegalArgumentException("诗人不存在");
+            throw new ContentNotFoundException("诗人不存在");
         }
         if (poet == null) throw new IllegalArgumentException("诗人不能为空");
+        ContentWrite.validateId(id, poet.getId());
+        ContentWrite.validateTitle(id, poet.getName());
         poet.setId(id);
-        poetMapper.updateById(poet);
+        poet.setCreatedAt(null);
+        poet.setUpdatedAt(null);
+        ContentWrite.requireOne(poetMapper.updateById(poet));
         if (governanceCleanup != null) governanceCleanup.resetReviewForEdit("poet", id);
     }
 
-    /**
-     * 删除诗人：级联清理关联数据
-     * 1. 删除该诗人关联的所有诗词
-     * 2. 删除该诗人在 poet_relation 表中的所有关系（作为 poetA 或 poetB）
-     * 3. 删除诗人本身
-     */
+    /** 只删除本次锁定的关系、诗词及其治理记录。共用的事件、来源文献和其他诗人不动。 */
     @Transactional
     public void delete(Long id) {
-        List<Long> poemIds = poemMapper.selectList(new LambdaQueryWrapper<Poem>().eq(Poem::getPoetId, id))
+        if (ContentWrite.lockById(poetMapper, id) == null) throw new ContentNotFoundException("诗人不存在");
+        List<Long> poemIds = poemMapper.selectList(new LambdaQueryWrapper<Poem>()
+                .select(Poem::getId).eq(Poem::getPoetId, id).orderByAsc(Poem::getId).last("FOR UPDATE"))
                 .stream().map(Poem::getId).toList();
-        // 1. 先清理诗词赏析、审核和来源关联，兼容 poem_analysis 的旧外键约束
-        poetRelationMapper.delete(new LambdaQueryWrapper<PoetRelation>()
-            .eq(PoetRelation::getPoetAId, id)
-            .or()
-            .eq(PoetRelation::getPoetBId, id));
-        if (governanceCleanup != null) {
-            governanceCleanup.deleteEntityReferences("poet", id);
-            governanceCleanup.deletePoems(poemIds);
+        List<Long> relationIds = poetRelationMapper.selectList(new LambdaQueryWrapper<PoetRelation>()
+                .select(PoetRelation::getId)
+                .eq(PoetRelation::getPoetAId, id).or().eq(PoetRelation::getPoetBId, id)
+                .orderByAsc(PoetRelation::getId).last("FOR UPDATE"))
+                .stream().map(PoetRelation::getId).toList();
+        if (!relationIds.isEmpty()) {
+            governanceCleanup.deleteEntityReferences("poet_relation", relationIds);
+            poetRelationMapper.delete(new LambdaQueryWrapper<PoetRelation>().in(PoetRelation::getId, relationIds));
         }
-        // 2. 删除该诗人关联的所有诗词
-        poemMapper.delete(new LambdaQueryWrapper<Poem>().eq(Poem::getPoetId, id));
-        // 3. 再删除诗人本身
-        poetMapper.deleteById(id);
+        governanceCleanup.deleteEntityReferences("poet", id);
+        if (!poemIds.isEmpty()) {
+            poemEventMapper.delete(new LambdaQueryWrapper<PoemEvent>().in(PoemEvent::getPoemId, poemIds));
+            governanceCleanup.deletePoems(poemIds);
+            poemMapper.delete(new LambdaQueryWrapper<Poem>().in(Poem::getId, poemIds));
+        }
+        ContentWrite.requireOne(poetMapper.deleteById(id));
     }
 
     /**
@@ -162,20 +169,17 @@ public class PoetService {
      */
     @Transactional
     public Map<String, Object> updateAvatar(Long id, MultipartFile file, String type, String mode) throws IOException {
-        Poet poet = poetMapper.selectById(id);
-        if (poet == null) {
-            throw new IllegalArgumentException("诗人不存在");
-        }
-
-        // 确定上传目录
-        String directory = "poets";
+        if (poetMapper.selectById(id) == null) throw new ContentNotFoundException("诗人不存在");
         boolean isAnime = "avatarAnime".equalsIgnoreCase(type) || "anime".equalsIgnoreCase(type);
-        if (isAnime) {
-            directory = "poets/anime";
+        if (!isAnime && !"avatar".equalsIgnoreCase(type)) throw new BusinessException("头像类型不正确");
+        if (!"append".equalsIgnoreCase(mode) && !"replace".equalsIgnoreCase(mode)) {
+            throw new BusinessException("请选择追加或替换头像");
         }
+        String url = ossService.upload(file, isAnime ? "poets/anime" : "poets");
 
-        // 上传到 OSS
-        String url = ossService.upload(file, directory);
+        // 上传期间不持有行锁。完成后按最新记录追加，避免覆盖并发编辑的资料。
+        Poet poet = ContentWrite.lockById(poetMapper, id);
+        if (poet == null) throw new ContentNotFoundException("诗人不存在");
 
         // 更新图片的 JSON 数组
         String currentJson = isAnime ? poet.getAvatarAnimeUrl() : poet.getAvatarUrl();
@@ -204,13 +208,16 @@ public class PoetService {
         ObjectMapper mapper = new ObjectMapper();
         String newJson = mapper.writeValueAsString(urls);
 
-        // 更新数据库
+        Poet patch = new Poet();
+        patch.setId(id);
         if (isAnime) {
+            patch.setAvatarAnimeUrl(newJson);
             poet.setAvatarAnimeUrl(newJson);
         } else {
+            patch.setAvatarUrl(newJson);
             poet.setAvatarUrl(newJson);
         }
-        poetMapper.updateById(poet);
+        ContentWrite.requireOne(poetMapper.updateById(patch));
         if (governanceCleanup != null) governanceCleanup.resetReviewForEdit("poet", id);
 
         // 返回结果，包含新增的 URL，最新的完整 URL 数组，以及更新后的诗人实体
@@ -222,94 +229,19 @@ public class PoetService {
     }
 
     @Transactional
-    public int importFromExcel(MultipartFile file) throws IOException {
-        List<Poet> poets = parseExcel(file);
-        for (Poet poet : poets) {
-            poetMapper.insert(poet);
-            if (governanceCleanup != null) governanceCleanup.ensureNeedsReview("poet", poet.getId());
-        }
-        return poets.size();
-    }
-
-    private List<Poet> parseExcel(MultipartFile file) throws IOException {
-        List<Poet> poets = new ArrayList<>();
-        try (Workbook workbook = new XSSFWorkbook(file.getInputStream())) {
-            Sheet sheet = workbook.getSheetAt(0);
-            for (int i = 1; i <= sheet.getLastRowNum(); i++) {
-                Row row = sheet.getRow(i);
-                if (row == null) continue;
-                String name = getCellStringValue(row.getCell(0));
-                if (!StringUtils.hasText(name)) continue;
-
-                Poet poet = new Poet();
-                poet.setName(name);
-                poet.setDynastyId(getCellLongValue(row.getCell(1)));
-                poet.setBirthYear(getCellIntValue(row.getCell(2)));
-                poet.setDeathYear(getCellIntValue(row.getCell(3)));
-                poet.setBirthplace(getCellStringValue(row.getCell(4)));
-                poet.setBiography(getCellStringValue(row.getCell(5)));
-                poet.setStyle(getCellStringValue(row.getCell(6)));
-                poets.add(poet);
-            }
-        }
-        return poets;
-    }
-
-    private String getCellStringValue(Cell cell) {
-        if (cell == null) return null;
-        DataFormatter formatter = new DataFormatter();
-        return formatter.formatCellValue(cell).trim();
-    }
-
-    private Long getCellLongValue(Cell cell) {
-        if (cell == null) return null;
-        try {
-            if (cell.getCellType() == CellType.NUMERIC) {
-                return (long) cell.getNumericCellValue();
-            }
-            DataFormatter formatter = new DataFormatter();
-            String val = formatter.formatCellValue(cell).trim();
-            return val.isEmpty() ? null : Long.parseLong(val);
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    private Integer getCellIntValue(Cell cell) {
-        if (cell == null) return null;
-        try {
-            if (cell.getCellType() == CellType.NUMERIC) {
-                return (int) cell.getNumericCellValue();
-            }
-            DataFormatter formatter = new DataFormatter();
-            String val = formatter.formatCellValue(cell).trim();
-            return val.isEmpty() ? null : Integer.parseInt(val);
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    private String getStringCellValue(Cell cell) {
-        if (cell == null) return null;
-        cell.setCellType(CellType.STRING);
-        return cell.getStringCellValue().trim();
-    }
-
-    private Long getLongCellValue(Cell cell) {
-        if (cell == null) return null;
-        try {
-            return (long) cell.getNumericCellValue();
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    private Integer getIntCellValue(Cell cell) {
-        if (cell == null) return null;
-        try {
-            return (int) cell.getNumericCellValue();
-        } catch (Exception e) {
-            return null;
-        }
+    public int importFromExcel(MultipartFile file) {
+        var records = SpreadsheetRow.read(file, row -> {
+            Poet entry = new Poet();
+            entry.setName(row.text(0));
+            entry.setDynastyId(row.id(1));
+            entry.setBirthYear(row.year(2));
+            entry.setDeathYear(row.year(3));
+            entry.setBirthplace(row.text(4));
+            entry.setBiography(row.text(5));
+            entry.setStyle(row.text(6));
+            return entry;
+        });
+        records.forEach(this::create);
+        return records.size();
     }
 }

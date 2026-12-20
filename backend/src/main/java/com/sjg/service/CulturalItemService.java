@@ -4,12 +4,11 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.sjg.dto.CulturalItemRequest;
 import com.sjg.dto.PageResult;
-import com.sjg.entity.CraftDetail;
 import com.sjg.entity.ContentReview;
 import com.sjg.entity.CulturalItem;
-import com.sjg.entity.FestivalDetail;
-import com.sjg.entity.FoodOperaDetail;
-import com.sjg.entity.LiteratureDetail;
+import com.sjg.exception.BusinessException;
+import com.sjg.exception.ContentConflictException;
+import com.sjg.exception.ContentNotFoundException;
 import com.sjg.mapper.CraftDetailMapper;
 import com.sjg.mapper.ContentReviewMapper;
 import com.sjg.mapper.CulturalItemMapper;
@@ -133,81 +132,85 @@ public class CulturalItemService {
 
     @Transactional
     public void create(CulturalItemRequest request) {
-        CulturalItem item = request.getItem();
-        // 未显式指定状态时默认草稿, 避免误公开发布(与 V12 的 DB 默认值解耦)
-        if (!StringUtils.hasText(item.getStatus())) {
-            item.setStatus("ai".equalsIgnoreCase(item.getSource())
-                    ? STATUS_NEEDS_REVIEW
-                    : STATUS_DRAFT);
-        }
-        itemMapper.insert(item);
+        CulturalItem item = CulturalItemPatch.validate(request, null);
+        item.setStatus("ai".equalsIgnoreCase(item.getSource()) ? STATUS_NEEDS_REVIEW : STATUS_DRAFT);
+        item.setCreatedAt(null);
+        item.setUpdatedAt(null);
+        ContentWrite.requireOne(itemMapper.insert(item));
+        saveDetails(item.getId(), request);
         if (governanceCleanup != null) governanceCleanup.ensureNeedsReview("cultural_item", item.getId());
-        saveDetails(item, request);
     }
 
     @Transactional
     public void update(Long id, CulturalItemRequest request) {
-        CulturalItem item = request.getItem();
-        item.setId(id);
-        item.setStatus(STATUS_DRAFT);
-        itemMapper.updateById(item);
-        // 扩展表一律先删后插, 保证与请求体一致
-        festivalDetailMapper.deleteById(id);
-        craftDetailMapper.deleteById(id);
-        literatureDetailMapper.deleteById(id);
-        foodOperaDetailMapper.deleteById(id);
-        saveDetails(item, request);
+        CulturalItem stored = lockItem(id);
+        CulturalItem item = CulturalItemPatch.validate(request, stored);
+        boolean itemChanged = CulturalItemPatch.update(itemMapper, stored, item);
+        boolean detailChanged = saveDetails(id, request);
+        if (!itemChanged && !detailChanged) return;
+        if (!itemChanged && !STATUS_DRAFT.equals(stored.getStatus())) writeStatus(id, STATUS_DRAFT);
         if (governanceCleanup != null) governanceCleanup.resetReviewForEdit("cultural_item", id);
     }
 
-    /** 按 category 落对应扩展表 */
-    private void saveDetails(CulturalItem item, CulturalItemRequest request) {
-        String category = item.getCategory();
-        if ("festival".equals(category) && request.getFestivalDetail() != null) {
-            FestivalDetail d = request.getFestivalDetail();
-            d.setItemId(item.getId());
-            festivalDetailMapper.insert(d);
-        } else if ("craft".equals(category) && request.getCraftDetail() != null) {
-            CraftDetail d = request.getCraftDetail();
-            d.setItemId(item.getId());
-            craftDetailMapper.insert(d);
-        } else if ("literature".equals(category) && request.getLiteratureDetail() != null) {
-            LiteratureDetail d = request.getLiteratureDetail();
-            d.setItemId(item.getId());
-            literatureDetailMapper.insert(d);
-        } else if ("food_opera".equals(category) && request.getFoodOperaDetail() != null) {
-            FoodOperaDetail d = request.getFoodOperaDetail();
-            d.setItemId(item.getId());
-            foodOperaDetailMapper.insert(d);
+    private CulturalItem lockItem(Long id) {
+        CulturalItem item = ContentWrite.lockById(itemMapper, id);
+        if (item == null) throw new ContentNotFoundException("条目不存在");
+        return item;
+    }
+
+    /** validate 已校验唯一且匹配的详情段，省略时不访问扩展表。 */
+    private boolean saveDetails(Long id, CulturalItemRequest request) {
+        if (request.getFestivalDetail() != null) {
+            return CulturalItemPatch.festival(festivalDetailMapper, id, request.getFestivalDetail());
+        } else if (request.getCraftDetail() != null) {
+            return CulturalItemPatch.craft(craftDetailMapper, id, request.getCraftDetail());
+        } else if (request.getLiteratureDetail() != null) {
+            return CulturalItemPatch.literature(literatureDetailMapper, id, request.getLiteratureDetail());
+        } else if (request.getFoodOperaDetail() != null) {
+            return CulturalItemPatch.foodOpera(foodOperaDetailMapper, id, request.getFoodOperaDetail());
         }
+        return false;
     }
 
     @Transactional
     public void delete(Long id) {
+        lockItem(id);
         festivalDetailMapper.deleteById(id);
         craftDetailMapper.deleteById(id);
         literatureDetailMapper.deleteById(id);
         foodOperaDetailMapper.deleteById(id);
         if (governanceCleanup != null) governanceCleanup.deleteEntityReferences("cultural_item", id);
-        itemMapper.deleteById(id);
+        ContentWrite.requireOne(itemMapper.deleteById(id));
     }
 
+    @Transactional
     public void updateStatus(Long id, String status) {
-        if (STATUS_PUBLISHED.equals(status) && contentReviewMapper != null) {
-            ContentReview review = contentReviewMapper.selectOne(new LambdaQueryWrapper<ContentReview>()
-                    .eq(ContentReview::getEntityType, "cultural_item")
-                    .eq(ContentReview::getEntityId, id));
+        CulturalItem stored = lockItem(id);
+        if (STATUS_PUBLISHED.equals(status)) {
+            ContentReview review = contentReviewMapper == null ? null :
+                    contentReviewMapper.selectOne(new LambdaQueryWrapper<ContentReview>()
+                            .eq(ContentReview::getEntityType, "cultural_item")
+                            .eq(ContentReview::getEntityId, id).last("FOR UPDATE"));
             if (review == null || !ContentReview.PUBLISHED.equals(review.getStatus())) {
-                throw new IllegalStateException("请先在内容治理工作台完成发布审核");
+                throw new ContentConflictException("请先在内容治理工作台完成发布审核");
             }
+        } else if (!STATUS_DRAFT.equals(status)) {
+            throw new BusinessException("status 仅支持 draft/published");
+        } else if (!STATUS_PUBLISHED.equals(stored.getStatus())) {
+            throw new ContentConflictException("条目未发布，无需下架，请刷新列表");
         }
-        CulturalItem item = new CulturalItem();
-        item.setId(id);
-        item.setStatus(status);
-        itemMapper.updateById(item);
+        if (status.equals(stored.getStatus())) return;
+        writeStatus(id, status);
         if (STATUS_DRAFT.equals(status) && governanceCleanup != null) {
             governanceCleanup.resetReviewForEdit("cultural_item", id);
         }
+    }
+
+    private void writeStatus(Long id, String status) {
+        CulturalItem item = new CulturalItem();
+        item.setId(id);
+        item.setStatus(status);
+        ContentWrite.requireOne(itemMapper.updateById(item));
     }
 
     /**

@@ -195,10 +195,10 @@ CORS 是独立的 `CorsFilter` bean（不是 `http.cors()`）：读 `@Value("${c
 ## admin-frontend 要点
 - 路由守卫纯 localStorage 驱动（`token`/`username`/`role`），`/users` 带 `meta.requireAdmin`。**这只是装饰**，真实权限靠后端 `/api/admin/**` 的 JWT+role 校验。注册自助（`/api/auth/register`）后进 `pending`，需 admin 在 `UserList` 审批。
 - Pinia 已装且 `main.js:12` 的 `app.use(createPinia())` 已跑，但**零个 `defineStore`、没有 `stores/` 目录**，认证状态是 `Layout.vue:82-83` 里裸读 localStorage 的 `computed()`（不响应 storage 变化）。别以为已经接好了。
-- CRUD 靠三个组合组件而非 composables（本项目**零个 composable、无 `composables/` 目录**）：`DataTable.vue`（自管分页/搜索，调**作为 prop 传入**的 `fetchFn`——不是 `inject()`，期望 `{records, total}`，`defineExpose({fetch})` 供父组件刷新）、`FormDialog.vue`、`ImportDialog.vue`（xlsx 导入）。
+- 管理列表用 `DataTable.vue`，`fetchFn` 返回 `{records, total}`，表格暴露 `fetch` 和 `search`。只有页面接入的动作才渲染。编辑表单用 `FormDialog.vue`，`ImportDialog.vue` 支持 xls 和 xlsx。流程与验收见 [系统重构说明](docs/refactoring/README.md)。
 - **图片上传到 OSS**：`MultiImageUpload.vue` 的 `v-model` 是 **`string[]`**（`modelValue: Array`），`VideoUpload.vue` 的 `v-model` 是 **JSON 字符串**（emit 前 `JSON.stringify`）——互换会静默损坏数据。两者都 `POST /api/admin/upload`（FormData 带 `file` + `directory`），`OssService` 回 `{url}`。directory 是按实体的约定字符串：`poets`/`spots`/`spots/anime`/`spots/videos`/`events`。
 - **DB 里 `avatarUrl`/`imageUrl`/`imageAnimeUrl`/`videoUrl` 存的是 JSON 数组字符串**，`PoetList` / `EventList` / `SpotList` / `VideoUpload` 已共用 `@sjg/shared` 的 `parseMediaUrls` / `firstMediaUrl`。修改解析规则只改共享包，并保留图片组件数组、视频组件 JSON 字符串的 v-model 契约。
-- 五个列表页 `CulturalList`/`EventList`/`PoemList`/`PoetList`/`SpotList` 的 `handleDelete` 都有完整 `ElMessageBox.confirm` 二次确认（含 try/catch 吞掉取消）。`PoetList` 已删掉 `avatarAnimeUrl`/`avatarAnimeUrlArray` 表单项与序列化，label 为「头像」。
+- 五个内容列表通过 `src/utils/deleteContent.js` 统一弹出一次按业务说明影响的确认，取消不写入。学习任务有单独保护，已发布或已有作答时不能删除。编辑文化条目只提交变动字段，省略详情须保留原值。诗人水墨头像仍供展示端读取。
 - 朝代选项来自 `GET /api/public/timeline` 映射 `t.dynasty`（`PoetList:176-177`、`EventList:161`、`PoemList:140`）——**即便新的 `PublicDynastyController` 已加，admin 端仍未改用 `/api/public/dynasties`**。
 - Element Plus 图标全局注册在 `main.js`，模板里直接用 `<el-icon><User /></el-icon>` 无需 import。
 - `traditional.css`（647 行）全局引入（`main.js:5`）并 `@import` Google Fonts，离线/墙内会回落 KaiTi/SimSun。它的 token（`--color-zhu #C23B22`、`--color-jin #B8860B`、`--color-mo #2C2A2E`）与 sjg-datav 的 `--dv-*`、display-v2 的主题 token 是**三套互不相干的设计系统**，没有共享包。

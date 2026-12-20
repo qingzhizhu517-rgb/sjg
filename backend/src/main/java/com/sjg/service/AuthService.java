@@ -11,6 +11,7 @@ import com.sjg.mapper.UserMapper;
 import com.sjg.util.JwtUtil;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AuthService {
@@ -105,13 +106,14 @@ public class AuthService {
     /**
      * 修改密码：校验旧密码 + 新密码强度
      */
+    @Transactional
     public void changePassword(String username, ChangePasswordRequest request) {
         if (username == null || username.isBlank()) {
             throw new BusinessException("用户未登录");
         }
 
         User user = userMapper.selectOne(
-            new LambdaQueryWrapper<User>().eq(User::getUsername, username));
+            new LambdaQueryWrapper<User>().eq(User::getUsername, username).last("FOR UPDATE"));
         if (user == null) {
             throw new BusinessException("用户不存在");
         }
@@ -127,7 +129,7 @@ public class AuthService {
 
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         user.setCredentialVersion(user.getCredentialVersion() == null ? 1L : user.getCredentialVersion() + 1);
-        userMapper.updateById(user);
+        ContentWrite.requireOne(userMapper.updateById(user));
     }
 
     /**

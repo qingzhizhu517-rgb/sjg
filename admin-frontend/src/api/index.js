@@ -33,6 +33,8 @@ api.interceptors.response.use(
     // 兼容统一 Result 封装的报错提取
     const errData = error.response?.data
     const errMsg = errData && typeof errData === 'object' && errData.message ? errData.message : '请求失败'
+    error.__sjgHandled = true
+    if (errData?.message) error.message = errMsg
     if (status === 401) {
       localStorage.removeItem('token')
       router.push('/login')

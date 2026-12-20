@@ -58,12 +58,12 @@ public class PoemAnalysisAdminController {
             return ResponseEntity.badRequest().body(Result.error(400, e.getMessage()));
         } catch (Exception e) {
             log.error("启动赏析批量任务失败", e);
-            return ResponseEntity.internalServerError().body(Result.error("启动失败: " + e.getMessage()));
+            return ResponseEntity.internalServerError().body(Result.error(500, "赏析任务启动失败，请稍后重试"));
         }
     }
 
     /**
-     * 查询批量任务状态（GET 只需登录即可，见 SecurityConfig 的 /api/admin/** GET 规则）。
+     * 查询批量任务状态，仅限管理员。
      */
     @Operation(summary = "批量任务状态", description = "查询当前/最近一次批量赏析任务进度")
     @GetMapping("/batch/status")

@@ -92,11 +92,7 @@ public class PoemController {
     @Operation(summary = "批量导入诗词", description = "通过Excel文件批量导入诗词，表头：标题、内容、作者ID、朝代ID、景点ID、注解、背景、音频URL、视频URL、情感标签")
     @PostMapping("/import")
     public ResponseEntity<Result<Map<String, Object>>> importExcel(@RequestParam("file") MultipartFile file) {
-        try {
-            int count = poemService.importFromExcel(file);
-            return ResponseEntity.ok(Result.success(Map.of("success", true, "message", "成功导入 " + count + " 条诗词记录")));
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(Result.error(400, "导入失败: " + e.getMessage()));
-        }
+        int count = poemService.importFromExcel(file);
+        return ResponseEntity.ok(Result.success(Map.of("success", true, "message", "成功导入 " + count + " 条诗词记录")));
     }
 }

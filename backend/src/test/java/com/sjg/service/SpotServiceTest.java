@@ -17,6 +17,8 @@ class SpotServiceTest {
         PoemMapper poemMapper = mock(PoemMapper.class);
         SpotService service = new SpotService(spotMapper, poemMapper);
 
+        when(spotMapper.selectOne(any())).thenReturn(new com.sjg.entity.ScenicSpot());
+        when(spotMapper.deleteById(42L)).thenReturn(1);
         service.delete(42L);
 
         verify(poemMapper).update(isNull(), any(UpdateWrapper.class));

@@ -423,7 +423,8 @@ class LearningTaskServiceTest {
         current.setStatus(LearningTask.PUBLISHED);
         LearningTask incoming = task("jinan-published", "{\"steps\":[]}");
         incoming.setStatus(LearningTask.PUBLISHED);
-        when(taskMapper.selectById(12L)).thenReturn(current);
+        when(taskMapper.selectOne(any())).thenReturn(current);
+        when(taskMapper.updateById(any(LearningTask.class))).thenReturn(1);
 
         LearningTask updated = service.update(12L, incoming);
 

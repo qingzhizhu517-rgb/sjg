@@ -1,6 +1,7 @@
 package com.sjg.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -18,7 +19,8 @@ public class User {
     @Schema(description = "用户名", example = "admin")
     private String username;
 
-    @Schema(description = "密码（BCrypt加密）", accessMode = Schema.AccessMode.WRITE_ONLY)
+    @JsonIgnore
+    @Schema(hidden = true)
     private String password;
 
     @Schema(description = "角色（admin/user）", example = "admin")
@@ -27,7 +29,8 @@ public class User {
     @Schema(description = "状态（pending/approved/rejected/disabled）", example = "approved")
     private String status;
 
-    @Schema(description = "会话凭据版本", accessMode = Schema.AccessMode.READ_ONLY)
+    @JsonIgnore
+    @Schema(hidden = true)
     private Long credentialVersion;
 
     @Schema(description = "创建时间")

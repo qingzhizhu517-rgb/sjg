@@ -152,20 +152,28 @@ public class ContentReviewService {
     @Transactional
     public ContentReview transition(String entityType, Long entityId, String targetStatus,
                                     Long reviewerId, String reviewNote) {
-        return transitionInternal(entityType, entityId, targetStatus, reviewerId, reviewNote, false);
-    }
-
-    private ContentReview transitionInternal(String entityType, Long entityId, String targetStatus,
-                                            Long reviewerId, String reviewNote, boolean allowUnreferenced) {
         String normalizedType = normalizeEntityType(entityType);
         long validEntityId = requireEntityId(entityId);
         if (!StringUtils.hasText(targetStatus)) throw new IllegalArgumentException("status 不能为空");
-        String target = targetStatus.trim();
+        ContentReview current = lockReview(normalizedType, validEntityId);
+        return applyTransition(current, normalizedType, validEntityId, targetStatus.trim(), reviewerId, reviewNote, false);
+    }
 
-        // 审核记录是多态关联，写入前必须确认业务实体仍然存在，避免产生孤儿审核记录。
-        validateEntityExists(normalizedType, validEntityId);
+    private ContentReview lockReview(String type, long entityId) {
+        lockEntity(type, entityId);
+        return reviewMapper.selectOne(new LambdaQueryWrapper<ContentReview>()
+                .eq(ContentReview::getEntityType, type)
+                .eq(ContentReview::getEntityId, entityId).last("FOR UPDATE"));
+    }
 
-        ContentReview current = getReview(normalizedType, validEntityId);
+    private boolean hasSource(String type, long entityId) {
+        return sourceLinkMapper == null || sourceLinkMapper.selectOne(new LambdaQueryWrapper<ContentSourceLink>()
+                .eq(ContentSourceLink::getEntityType, type)
+                .eq(ContentSourceLink::getEntityId, entityId).last("LIMIT 1 FOR UPDATE")) != null;
+    }
+
+    private ContentReview applyTransition(ContentReview current, String normalizedType, long validEntityId,
+                                          String target, Long reviewerId, String reviewNote, boolean allowUnreferenced) {
         if (current == null) {
             if (!ContentReview.NEEDS_REVIEW.equals(target)) {
                 throw new IllegalStateException("不存在审核记录的实体只能创建为 needs_review");
@@ -176,7 +184,7 @@ public class ContentReviewService {
             current.setStatus(ContentReview.NEEDS_REVIEW);
             current.setCreatedAt(LocalDateTime.now());
             applyReviewMetadata(current, reviewerId, reviewNote);
-            reviewMapper.insert(current);
+            ContentWrite.requireOne(reviewMapper.insert(current));
             return current;
         }
 
@@ -185,13 +193,8 @@ public class ContentReviewService {
         if (!ALLOWED_TRANSITIONS.getOrDefault(currentStatus, Set.of()).contains(target)) {
             throw new IllegalStateException("不允许从 " + currentStatus + " 转为 " + target);
         }
-        if (ContentReview.PUBLISHED.equals(target) && sourceLinkMapper != null) {
-            long sourceCount = sourceLinkMapper.selectCount(new LambdaQueryWrapper<ContentSourceLink>()
-                    .eq(ContentSourceLink::getEntityType, normalizedType)
-                    .eq(ContentSourceLink::getEntityId, validEntityId));
-            if (sourceCount < 1 && !allowUnreferenced) {
-                throw new IllegalStateException("实体至少需要一条来源关联才能发布");
-            }
+        if (ContentReview.PUBLISHED.equals(target) && !allowUnreferenced && !hasSource(normalizedType, validEntityId)) {
+            throw new IllegalStateException("实体至少需要一条来源关联才能发布");
         }
         current.setStatus(target);
         applyReviewMetadata(current, reviewerId, reviewNote);
@@ -213,20 +216,19 @@ public class ContentReviewService {
     public ContentReview approveAndPublish(Long reviewId, Long reviewerId, String reviewNote,
                                           boolean allowUnreferenced) {
         if (reviewId == null || reviewId <= 0) throw new IllegalArgumentException("审核记录ID必须为正数");
-        ContentReview current = reviewMapper.selectOne(new LambdaQueryWrapper<ContentReview>()
-                .eq(ContentReview::getId, reviewId).last("FOR UPDATE"));
-        if (current == null) throw new IllegalArgumentException("审核记录不存在");
-        if (!ContentReview.NEEDS_REVIEW.equals(current.getStatus())) {
+        // 第一次读取只定位业务实体。加锁后复核审核主键和状态，避免按旧队列误审重建的记录。
+        ContentReview key = reviewMapper.selectById(reviewId);
+        if (key == null) throw new IllegalArgumentException("审核记录不存在");
+        String type = normalizeEntityType(key.getEntityType());
+        long id = requireEntityId(key.getEntityId());
+        ContentReview current = lockReview(type, id);
+        if (current == null || !reviewId.equals(current.getId()) || !ContentReview.NEEDS_REVIEW.equals(current.getStatus())) {
             throw new IllegalStateException("记录已不处于待审核状态，请刷新队列");
         }
-        boolean missingSource = sourceLinkMapper != null && sourceLinkMapper.selectCount(
-                new LambdaQueryWrapper<ContentSourceLink>().eq(ContentSourceLink::getEntityType, current.getEntityType())
-                        .eq(ContentSourceLink::getEntityId, current.getEntityId())) < 1;
-        String note = allowUnreferenced && missingSource
+        String note = allowUnreferenced && !hasSource(type, id)
                 ? "[来源待补充] " + (reviewNote == null ? "" : reviewNote.trim()) : reviewNote;
-        transitionInternal(current.getEntityType(), current.getEntityId(), ContentReview.APPROVED, reviewerId, note, false);
-        return transitionInternal(current.getEntityType(), current.getEntityId(), ContentReview.PUBLISHED,
-                reviewerId, note, allowUnreferenced);
+        applyTransition(current, type, id, ContentReview.APPROVED, reviewerId, note, false);
+        return applyTransition(current, type, id, ContentReview.PUBLISHED, reviewerId, note, allowUnreferenced);
     }
 
     /**
@@ -268,24 +270,28 @@ public class ContentReviewService {
         if (source == null || !StringUtils.hasText(source.getTitle())) {
             throw new IllegalArgumentException("来源标题不能为空");
         }
+        ContentWrite.validateId(null, source.getId());
         source.setTitle(source.getTitle().trim());
-        sourceDocumentMapper.insert(source);
+        source.setCreatedAt(null);
+        source.setUpdatedAt(null);
+        ContentWrite.requireOne(sourceDocumentMapper.insert(source));
         return source;
     }
 
     @Transactional
     public SourceDocument updateSource(Long id, SourceDocument incoming) {
         if (id == null || id <= 0) throw new IllegalArgumentException("sourceId 必须为正数");
-        SourceDocument current = sourceDocumentMapper.selectById(id);
+        SourceDocument current = ContentWrite.lockById(sourceDocumentMapper, id);
         if (current == null) throw new IllegalArgumentException("来源文献不存在");
         if (incoming == null || !StringUtils.hasText(incoming.getTitle())) {
             throw new IllegalArgumentException("来源标题不能为空");
         }
+        ContentWrite.validateId(id, incoming.getId());
         incoming.setId(id);
         incoming.setTitle(incoming.getTitle().trim());
         incoming.setCreatedAt(current.getCreatedAt());
         incoming.setUpdatedAt(LocalDateTime.now());
-        sourceDocumentMapper.updateById(incoming);
+        ContentWrite.requireOne(sourceDocumentMapper.updateById(incoming));
         return incoming;
     }
 
@@ -300,28 +306,36 @@ public class ContentReviewService {
         if (sourceDocumentMapper.selectById(link.getSourceDocumentId()) == null) {
             throw new IllegalArgumentException("来源文献不存在");
         }
-        validateEntityExists(link.getEntityType(), link.getEntityId());
-        ContentSourceLink duplicate = sourceLinkMapper.selectOne(new LambdaQueryWrapper<ContentSourceLink>()
+        ContentWrite.validateId(null, link.getId());
+        lockEntity(link.getEntityType(), link.getEntityId());
+        String locator = StringUtils.hasText(link.getLocator()) ? link.getLocator().strip() : null;
+        link.setLocator(locator);
+        var query = new LambdaQueryWrapper<ContentSourceLink>()
                 .eq(ContentSourceLink::getEntityType, link.getEntityType())
                 .eq(ContentSourceLink::getEntityId, link.getEntityId())
-                .eq(ContentSourceLink::getSourceDocumentId, link.getSourceDocumentId())
-                .eq(ContentSourceLink::getLocator, link.getLocator()));
-        if (duplicate != null) throw new IllegalArgumentException("该实体与来源已存在相同定位的关联");
-        sourceLinkMapper.insert(link);
+                .eq(ContentSourceLink::getSourceDocumentId, link.getSourceDocumentId());
+        // 组合唯一键允许多个 NULL。兼容历史空串，在实体锁内用当前读检查。
+        if (locator == null) query.apply("NULLIF(TRIM(locator), '') IS NULL");
+        else query.apply("TRIM(locator) = {0}", locator);
+        if (sourceLinkMapper.selectOne(query.last("LIMIT 1 FOR UPDATE")) != null) {
+            throw new IllegalArgumentException("该实体与来源已存在相同定位的关联");
+        }
+        link.setCreatedAt(null);
+        ContentWrite.requireOne(sourceLinkMapper.insert(link));
         return link;
     }
 
-    private void validateEntityExists(String entityType, Long entityId) {
+    private void lockEntity(String entityType, Long entityId) {
         if (dynastyMapper == null) return;
         boolean exists = switch (entityType) {
-            case "dynasty" -> dynastyMapper.selectById(entityId) != null;
-            case "poem" -> poemMapper.selectById(entityId) != null;
-            case "poet" -> poetMapper.selectById(entityId) != null;
-            case "scenic_spot" -> scenicSpotMapper.selectById(entityId) != null;
-            case "event" -> eventMapper.selectById(entityId) != null;
-            case "cultural_item" -> culturalItemMapper.selectById(entityId) != null;
-            case "poem_analysis" -> poemAnalysisMapper.selectById(entityId) != null;
-            case "poet_relation" -> poetRelationMapper != null && poetRelationMapper.selectById(entityId) != null;
+            case "dynasty" -> ContentWrite.lockById(dynastyMapper, entityId) != null;
+            case "poem" -> ContentWrite.lockById(poemMapper, entityId) != null;
+            case "poet" -> ContentWrite.lockById(poetMapper, entityId) != null;
+            case "scenic_spot" -> ContentWrite.lockById(scenicSpotMapper, entityId) != null;
+            case "event" -> ContentWrite.lockById(eventMapper, entityId) != null;
+            case "cultural_item" -> ContentWrite.lockById(culturalItemMapper, entityId) != null;
+            case "poem_analysis" -> ContentWrite.lockById(poemAnalysisMapper, entityId) != null;
+            case "poet_relation" -> poetRelationMapper != null && ContentWrite.lockById(poetRelationMapper, entityId) != null;
             default -> throw new IllegalArgumentException("不支持的实体类型: " + entityType);
         };
         if (!exists) throw new IllegalArgumentException("实体不存在：" + entityType + " " + entityId);

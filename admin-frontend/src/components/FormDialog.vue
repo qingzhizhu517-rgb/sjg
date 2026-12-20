@@ -6,23 +6,29 @@
     width="620px"
     class="traditional-dialog"
     :close-on-click-modal="false"
+    :show-close="!loading"
+    :close-on-press-escape="!loading"
   >
-    <el-form :model="form" label-width="100px" class="traditional-form">
+    <el-alert v-if="reviewRequired && isEdit" type="warning" :closable="false" show-icon
+      title="保存后需要重新审核。已发布内容将暂时从公开端下线。" />
+    <el-alert v-if="submitError" type="error" :closable="false" role="alert" :title="submitError" />
+    <el-form :model="form" :disabled="loading" label-width="100px" class="traditional-form">
       <slot :form="form" />
     </el-form>
     <template #footer>
-      <el-button class="btn-outline" @click="$emit('close')">取消</el-button>
-      <el-button class="btn-zhu" type="primary" :loading="loading" @click="submit">确定</el-button>
+      <el-button class="btn-outline" :disabled="loading" @click="$emit('close')">取消</el-button>
+      <el-button class="btn-zhu" type="primary" :loading="loading" @click="submit">{{ reviewRequired ? '保存并送审' : '确定' }}</el-button>
     </template>
   </el-dialog>
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { ref, toRaw, watch } from 'vue'
 
 const props = defineProps({
   visible: Boolean,
   isEdit: Boolean,
+  reviewRequired: Boolean,
   initialData: { type: Object, default: () => ({}) },
   submitFn: Function,
 })
@@ -30,23 +36,30 @@ const emit = defineEmits(['close', 'success'])
 
 const form = ref({})
 const loading = ref(false)
+const submitError = ref('')
+let initialValues = ''
 
-watch(() => props.visible, (val) => {
-  if (val) form.value = { ...props.initialData }
-})
-
-watch(() => props.initialData, (val) => {
-  if (props.visible && val) {
-    Object.assign(form.value, val)
-  }
-}, { deep: true })
+watch(() => props.visible, (visible) => {
+  if (!visible) return
+  form.value = structuredClone(toRaw(props.initialData))
+  initialValues = JSON.stringify(form.value)
+  submitError.value = ''
+}, { immediate: true })
 
 const submit = async () => {
+  if (loading.value) return
+  if (props.isEdit && initialValues === JSON.stringify(form.value)) {
+    submitError.value = props.reviewRequired ? '内容没有变化，无需重新送审' : '内容没有变化，无需保存'
+    return
+  }
   loading.value = true
+  submitError.value = ''
   try {
     await props.submitFn(form.value)
     emit('success')
     emit('close')
+  } catch (error) {
+    submitError.value = error?.response?.data?.message || error?.message || '保存失败，请核对内容后重试'
   } finally {
     loading.value = false
   }

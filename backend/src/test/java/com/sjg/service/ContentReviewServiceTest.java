@@ -1,6 +1,7 @@
 package com.sjg.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.sjg.entity.ContentReview;
 import com.sjg.entity.ContentSourceLink;
 import com.sjg.entity.CulturalItem;
@@ -27,7 +28,6 @@ import org.mockito.ArgumentCaptor;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.mockito.ArgumentMatchers.anyLong;
 
 class ContentReviewServiceTest {
 
@@ -48,15 +48,16 @@ class ContentReviewServiceTest {
 
     @BeforeEach
     void stubExistingEntities() {
+        when(mapper.insert(any(ContentReview.class))).thenReturn(1);
         when(mapper.updateById(any(ContentReview.class))).thenReturn(1);
         when(culturalItemMapper.updateById(any(CulturalItem.class))).thenReturn(1);
-        when(poemMapper.selectById(anyLong())).thenReturn(new com.sjg.entity.Poem());
-        when(culturalItemMapper.selectById(anyLong())).thenReturn(new CulturalItem());
+        when(poemMapper.selectOne(any(QueryWrapper.class))).thenReturn(new com.sjg.entity.Poem());
+        when(culturalItemMapper.selectOne(any(QueryWrapper.class))).thenReturn(new CulturalItem());
     }
 
     @Test
     void rejectsReviewTransitionForMissingBusinessEntity() {
-        when(poemMapper.selectById(404L)).thenReturn(null);
+        when(poemMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
         when(mapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
@@ -69,7 +70,7 @@ class ContentReviewServiceTest {
     void advancesReviewThroughApprovedToPublished() {
         ContentReview review = review(ContentReview.NEEDS_REVIEW);
         when(mapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(review);
-        when(linkMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
+        when(linkMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(new ContentSourceLink());
 
         service.transition("poem", 1L, ContentReview.APPROVED, 7L, "来源已核验");
         assertEquals(ContentReview.APPROVED, review.getStatus());
@@ -84,7 +85,7 @@ class ContentReviewServiceTest {
     void rejectsPublishingEntityWithoutSourceLink() {
         ContentReview review = review(ContentReview.APPROVED);
         when(mapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(review);
-        when(linkMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
+        when(linkMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
                 () -> service.transition("poem", 1L, ContentReview.PUBLISHED, 7L, "发布"));
@@ -96,7 +97,7 @@ class ContentReviewServiceTest {
     void publishingCulturalItemSyncsLegacyStatus() {
         ContentReview review = review(ContentReview.APPROVED);
         when(mapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(review);
-        when(linkMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
+        when(linkMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(new ContentSourceLink());
 
         service.transition("cultural_item", 2L, ContentReview.PUBLISHED, 7L, "发布");
 
@@ -162,7 +163,7 @@ class ContentReviewServiceTest {
         link.setEntityId(404L);
         link.setSourceDocumentId(5L);
         when(sourceMapper.selectById(5L)).thenReturn(new SourceDocument());
-        when(poemMapper.selectById(404L)).thenReturn(null);
+        when(poemMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
                 () -> service.linkSource(link));
@@ -178,7 +179,7 @@ class ContentReviewServiceTest {
         link.setSourceDocumentId(5L);
         link.setLocator("第 12 页");
         when(sourceMapper.selectById(5L)).thenReturn(new SourceDocument());
-        when(poemMapper.selectById(1L)).thenReturn(new com.sjg.entity.Poem());
+        when(poemMapper.selectOne(any(QueryWrapper.class))).thenReturn(new com.sjg.entity.Poem());
         when(linkMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(new ContentSourceLink());
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
@@ -194,9 +195,10 @@ class ContentReviewServiceTest {
         link.setEntityId(12L);
         link.setSourceDocumentId(5L);
         when(sourceMapper.selectById(5L)).thenReturn(new SourceDocument());
-        when(poetRelationMapper.selectById(12L)).thenReturn(new com.sjg.entity.PoetRelation());
+        when(poetRelationMapper.selectOne(any(QueryWrapper.class))).thenReturn(new com.sjg.entity.PoetRelation());
         when(linkMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
 
+        when(linkMapper.insert(any(ContentSourceLink.class))).thenReturn(1);
         ContentSourceLink created = service.linkSource(link);
 
         assertEquals("poet_relation", created.getEntityType());
@@ -208,7 +210,8 @@ class ContentReviewServiceTest {
         SourceDocument current = new SourceDocument();
         current.setId(5L);
         current.setTitle("旧标题");
-        when(sourceMapper.selectById(5L)).thenReturn(current);
+        when(sourceMapper.selectOne(any(QueryWrapper.class))).thenReturn(current);
+        when(sourceMapper.updateById(any(SourceDocument.class))).thenReturn(1);
 
         SourceDocument incoming = new SourceDocument();
         incoming.setTitle("新标题");
